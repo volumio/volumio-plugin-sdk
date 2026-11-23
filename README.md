@@ -110,6 +110,14 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 | `G3.native-arch` | Every package with `.node` modules has one built for the target architecture, and its `build/` ones all are |
 | `G3.lockfile` | `package-lock.json` is committed; a warning for v1 plugins |
 
+## G4: sandbox image
+
+G4 installs and starts the plugin in a container built from a real Volumio release, then compares what it did with what the manifest declares. The image is the root filesystem of the pinned V4 x86 release (`VOLUMIO_VERSION` and its sha256 in the script), so for now G4 runs on amd64 only. Build it with Docker; it needs about 13 GB free on Docker's disk:
+
+```bash
+scripts/sandbox-image.sh [tag]   # default tag volumio-sandbox:<version>-amd64
+```
+
 ## Releasing
 
 Bump `version` in `package.json` and the `sdk-ref` default in `.github/workflows/build.yml` together (a test fails otherwise), merge, then tag `v<version>` on `main`. Release tags cannot be moved or deleted. Plugin repositories call the workflow at a tag, never at `main`; actions are pinned by commit and the build image by digest.
