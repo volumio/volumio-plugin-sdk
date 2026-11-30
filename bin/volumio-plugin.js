@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,7 +9,6 @@ import { check, load } from '../src/check.js';
 import { deploy, followLog } from '../src/deploy.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
-import { localSigner, releaseStatement, signRelease, verifyRelease } from '../src/sign.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
@@ -19,8 +17,6 @@ const USAGE = `Usage:
   volumio-plugin arch [plugin-dir]
   volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
-  volumio-plugin sign <zip> --key <private.pem> --key-id <id>
-  volumio-plugin verify <zip> --key <id>=<public.pem> [--key ...]
 `;
 
 const print = (result) => {
@@ -38,13 +34,6 @@ const parse = (args, options = {}) => parseArgs({ args, options, allowPositional
 const usage = () => {
   process.stderr.write(USAGE);
   return 2;
-};
-const sha256Of = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-// <id>=<public.pem>
-const trustedKey = (arg) => {
-  const i = arg.indexOf('=');
-  if (i < 1) throw new Error(`--key takes <key-id>=<public-key.pem>, got ${arg}`);
-  return [arg.slice(0, i), readFileSync(arg.slice(i + 1), 'utf8')];
 };
 
 // The commit time keeps the zip reproducible; CI may set SOURCE_DATE_EPOCH instead.
@@ -152,27 +141,6 @@ const commands = {
   },
   arch(args) {
     process.stdout.write(`${JSON.stringify(declaredArches(parse(args).positionals[0] ?? '.'))}\n`);
-    return 0;
-  },
-  // A development key: the store signs releases with its KMS key.
-  sign(args) {
-    const { values, positionals: [zip] } = parse(args, { key: { type: 'string' }, 'key-id': { type: 'string' } });
-    const { key, 'key-id': keyId } = values;
-    if (!zip || !key || !keyId) return usage();
-    const provenance = JSON.parse(readFileSync(zip.replace(/\.zip$/, '.provenance.json'), 'utf8'));
-    const statement = releaseStatement({ ...provenance, sha256: sha256Of(zip) });
-    const envelope = signRelease(statement, { keyId, sign: localSigner(readFileSync(key, 'utf8')) });
-    writeFileSync(`${zip}.sig`, `${JSON.stringify(envelope, null, 2)}\n`);
-    process.stdout.write(`${zip}.sig\n`);
-    return 0;
-  },
-  verify(args) {
-    const { values, positionals: [zip] } = parse(args, { key: { type: 'string', multiple: true, default: [] } });
-    const keys = Object.fromEntries(values.key.map(trustedKey));
-    if (!zip || !Object.keys(keys).length) return usage();
-    const envelope = JSON.parse(readFileSync(`${zip}.sig`, 'utf8'));
-    const statement = verifyRelease(envelope, { keys, sha256: sha256Of(zip) });
-    process.stdout.write(`✔ ${statement.id} ${statement.version} ${statement.arch} signed by a trusted key\n`);
     return 0;
   },
 };
