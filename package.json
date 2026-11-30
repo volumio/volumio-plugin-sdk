@@ -1,6 +1,6 @@
 {
   "name": "@volumio/plugin-sdk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Volumio plugin manifest (volumio-plugin.json): schema, v1 shim and the volumio-plugin CLI",
   "type": "module",
   "bin": {
