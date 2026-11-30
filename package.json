@@ -27,7 +27,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/VolumioTeam/volumio-plugin-sdk.git"
+    "url": "git+https://github.com/volumio/volumio-plugin-sdk.git"
   },
   "publishConfig": {
     "access": "public"
