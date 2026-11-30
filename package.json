@@ -8,8 +8,7 @@
   },
   "exports": {
     ".": "./src/index.js",
-    "./schema": "./schema/manifest.schema.json",
-    "./sign": "./src/sign.js"
+    "./schema": "./schema/manifest.schema.json"
   },
   "files": [
     "bin",
