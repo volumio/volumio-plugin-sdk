@@ -41,8 +41,9 @@ const epochOf = (dir) => {
   if (process.env.SOURCE_DATE_EPOCH) return Number(process.env.SOURCE_DATE_EPOCH);
   const git = spawnSync('git', ['-C', dir, 'log', '-1', '--format=%ct'], { encoding: 'utf8' });
   const epoch = Number(git.stdout?.trim());
-  if (!epoch) throw new Error('No commit time: run inside a git checkout or set SOURCE_DATE_EPOCH');
-  return epoch;
+  if (epoch) return epoch;
+  process.stderr.write('No commit time: the zip is dated now, so it is not reproducible. Run inside a git checkout or set SOURCE_DATE_EPOCH\n');
+  return Math.floor(Date.now() / 1000);
 };
 
 const env = process.env;

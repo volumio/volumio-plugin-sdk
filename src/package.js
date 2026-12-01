@@ -11,7 +11,11 @@ import { toV1 } from './fromV1.js';
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
 // Top-level entries that never ship: the device installs what is left.
-const NOT_SHIPPED = new Set(['.git', '.github', 'node_modules', 'test', 'tests', '__tests__']);
+const NOT_SHIPPED = new Set([
+  '.git', '.github', '.gitignore', 'node_modules', 'test', 'tests', '__tests__',
+  // What init writes for the developer and their coding agent.
+  'AGENTS.md', 'CLAUDE.md', 'VOLUMIO_API.md',
+]);
 const SDK_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /** @param {string} nodeArch process.arch */
@@ -129,11 +133,18 @@ const zip = (stage, target, epoch) => {
  * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
  *   functions?: string[], baseline?: Record<string, Record<string, number>> }} options
  */
-export function packagePlugin(src, { out, arch = archOf(process.arch), epoch, meta = {}, functions, baseline }) {
+export function packagePlugin(src, { out, arch, epoch, meta = {}, functions, baseline }) {
   const stage = mkdtempSync(join(tmpdir(), 'volumio-plugin-'));
-  cpSync(src, stage, { recursive: true, filter: (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) });
+  // An out folder inside the plugin would ship the packages built before.
+  const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && resolve(p) !== resolve(out);
+  cpSync(src, stage, { recursive: true, filter: ships });
   const pkgFile = join(stage, 'package.json');
   const source = load(stage);
+  // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
+  // G3 still stops a native module built for this machine.
+  const host = archOf(process.arch);
+  const declared = source.manifest?.arch ?? [];
+  const target = arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
   // The gates run on the tree that ships: the build can write files.
   const installed = installDependencies(stage, source.pkg ?? {}, source.source);
   // Volumio reads package.json: a v2 plugin's is generated from volumio-plugin.json as the build left it.
@@ -143,10 +154,10 @@ export function packagePlugin(src, { out, arch = archOf(process.arch), epoch, me
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];
-  const findings = [...gates.findings, ...installed, ...dependencies, ...nativeFindings(stage, arch)]
+  const findings = [...gates.findings, ...installed, ...dependencies, ...nativeFindings(stage, target)]
     .filter((f) => f.severity !== 'todo');
 
-  const name = `${gates.id}-${gates.version}-${arch}`;
+  const name = `${gates.id}-${gates.version}-${target}`;
   mkdirSync(out, { recursive: true });
   // zip runs in the stage folder: a relative out would resolve there.
   const zipPath = resolve(out, `${name}.zip`);
@@ -158,7 +169,7 @@ export function packagePlugin(src, { out, arch = archOf(process.arch), epoch, me
   const provenance = {
     id: gates.id,
     version: gates.version,
-    arch,
+    arch: target,
     sha256,
     sdk: SDK_VERSION,
     epoch,
