@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -120,6 +120,20 @@ test('packages a plugin: zip at root, no tests or git, sha256 and provenance nex
   assert.equal(provenance.sha256, result.sha256);
   assert.equal(provenance.source.commit, 'abc');
   assert.deepEqual(provenance.gates, { errors: 0, warnings: 0, findings: [] });
+});
+
+test('an out folder relative to the working directory, as the CLI default dist-plugin', () => {
+  const cwd = process.cwd();
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'vpk-cwd-')));
+  process.chdir(base);
+  try {
+    const result = packagePlugin(plugin(), options('dist-plugin'));
+    assert.equal(result.zip, join(base, 'dist-plugin', 'example_plugin-1.2.3-amd64.zip'));
+    assert.ok(existsSync(result.zip));
+    assert.ok(existsSync(join(base, 'dist-plugin', 'example_plugin-1.2.3-amd64.provenance.json')));
+  } finally {
+    process.chdir(cwd);
+  }
 });
 
 test('the same source and epoch give the same bytes', () => {
