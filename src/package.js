@@ -2,7 +2,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
@@ -148,7 +148,8 @@ export function packagePlugin(src, { out, arch = archOf(process.arch), epoch, me
 
   const name = `${gates.id}-${gates.version}-${arch}`;
   mkdirSync(out, { recursive: true });
-  const zipPath = join(out, `${name}.zip`);
+  // zip runs in the stage folder: a relative out would resolve there.
+  const zipPath = resolve(out, `${name}.zip`);
   zip(stage, zipPath, epoch);
   const sha256 = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
   writeFileSync(`${zipPath}.sha256`, `${sha256}  ${name}.zip\n`);
