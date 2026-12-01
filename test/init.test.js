@@ -66,10 +66,17 @@ test('VOLUMIO_API.md describes the plugin API the schema accepts', () => {
 test('bad values and a folder in use write nothing', (t) => {
   const dir = tmp(t);
   assert.throws(() => initPlugin(dir, { ...options, id: 'my-radio' }), /id must match/);
-  assert.throws(() => initPlugin(dir, { ...options, function: 'not-a-function' }), /not an id from registry\/functions\.json/);
+  assert.throws(() => initPlugin(dir, { ...options, function: 'Not_A_Function' }), /function must match/);
   assert.ok(!existsSync(dir));
   initPlugin(dir, options);
   assert.throws(() => initPlugin(dir, options), /not empty/);
+});
+
+test('a function outside the registry is written, and check warns about it', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, { ...options, function: 'm2o-radio' });
+  assert.equal(json(dir, 'volumio-plugin.json').function, 'm2o-radio');
+  assert.deepEqual(check(dir).findings.map((f) => `${f.severity} ${f.rule}`), ['warning G1.function']);
 });
 
 test('an id starting with a digit still gives a valid class name', (t) => {

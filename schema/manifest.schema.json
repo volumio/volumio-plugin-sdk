@@ -20,7 +20,7 @@
       "enum": ["audio_interface", "miscellanea", "music_service", "system_controller", "system_hardware", "user_interface"]
     },
     "function": {
-      "description": "Id from the closed function registry. One active plugin per function on a device.",
+      "description": "Id from the function registry, or a new id. One active plugin per function on a device.",
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
