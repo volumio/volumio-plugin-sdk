@@ -67,6 +67,8 @@ Through `this.commandRouter`. Only these are covered by this contract:
 | `broadcastMessage(event, payload)` | Sends a message to every open Volumio UI |
 | `volumioAddToBrowseSources(source)`, `volumioRemoveToBrowseSources(name)`, `volumioUpdateToBrowseSources(name, source)` | A `music_service`'s entry in Browse: add, remove, change in place |
 | `servicePushState(state, id)` | A `music_service` that plays by itself tells Volumio what it plays |
+| `addDSPSignalPathElement({ id, sub_type: 'dsp_plugin', preset, quality: 'enhanced' })`, `removeDSPSignalPathElement({ id })` | A plugin that changes the sound, such as an equalizer, reports itself in the signal path from `onStart` and removes itself in `onStop`. A second add with the same `id` does not replace the first: remove, then add |
+| `registerThirdPartyUI({ uiPrettyName, uiName, uiPath })` | A `user_interface` plugin offers its own web UI, a folder inside the plugin, for users to pick. Volumio skips it when `uiPath` does not exist |
 
 Never assign to a `commandRouter` method, and never `require` Volumio's own files.
 
