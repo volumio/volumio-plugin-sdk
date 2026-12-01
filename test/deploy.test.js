@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encode, parse } from '../src/socketio.js';
-import { deploy, install, reboot, serveFile, startWithLog } from '../src/deploy.js';
+import { encode, parse, unreachable } from '../src/socketio.js';
+import { deploy, install, pluginLog, reboot, serveFile, startWithLog } from '../src/deploy.js';
 
 const plugin = { id: 'my_radio', type: 'music_service' };
 const fast = { answer: 200, install: 200, start: 200, reboot: 200 };
@@ -123,4 +123,36 @@ test('the zip is served at its unguessable URL only', async (t) => {
   assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\.zip$/);
   assert.equal(await (await fetch(server.url)).text(), 'PK');
   assert.equal((await fetch(new URL('/other.zip', server.url))).status, 404);
+});
+
+test('deploy shows the lines that name the plugin, and every warning and error with its stack', () => {
+  const log = [
+    'info: CoreCommandRouter::volumioGetState',
+    'info: PLUGIN START: my_radio',
+    'info: my_radio: connected',
+    'verbose: New Socket.io Connection to 192.168.1.20:3000',
+    'info: my_radio_extra is another plugin',
+    'error: TypeError: boom',
+    '    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)',
+    ' volumio : PWD=/ ; USER=root ; COMMAND=/sbin/iwconfig wlan0',
+    'warn: something else',
+    '',
+  ].join('\n');
+  assert.deepEqual(pluginLog(log, 'my_radio'), {
+    text: [
+      'info: PLUGIN START: my_radio',
+      'info: my_radio: connected',
+      'error: TypeError: boom',
+      '    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)',
+      'warn: something else',
+      '',
+    ].join('\n'),
+    hidden: 4,
+  });
+});
+
+test('a device that cannot be reached gets a hint, and a .local name the advice to use the IP address', () => {
+  assert.match(unreachable('192.168.1.20').message, /^Cannot connect to 192\.168\.1\.20: .*same network/);
+  assert.match(unreachable('volumio.local').message, /IP address/);
+  assert.doesNotMatch(unreachable('192.168.1.20').message, /IP address/);
 });

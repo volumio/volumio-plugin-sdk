@@ -42,19 +42,23 @@ export function connect(host, { timeout = CONNECT_TIMEOUT_MS } = {}) {
   };
 
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => fail(new Error(`No answer from ${host} within ${timeout / 1000}s`)), timeout);
+    const timer = setTimeout(() => fail(unreachable(host, `no answer within ${timeout / 1000}s`)), timeout);
     const fail = (error) => {
       clearTimeout(timer);
       ws.close();
       reject(error);
     };
-    ws.addEventListener('error', () => fail(new Error(`Cannot connect to ${host}`)));
+    ws.addEventListener('error', () => fail(unreachable(host)));
     socket.on('connect', () => {
       clearTimeout(timer);
       resolve(socket);
     });
   });
 }
+
+/** Why a device did not answer, and what to check. */
+export const unreachable = (host, why) => new Error(`Cannot connect to ${host}${why ? ` (${why})` : ''}: check the address, and that this computer is on the same network as the Volumio${
+  /\.local(:\d+)?$/.test(host) ? '. A .local name does not resolve on every computer: use its IP address instead' : ''}`);
 
 /** One engine.io text frame: open (0), pong (3), or a socket.io packet in a message (4). */
 export function parse(frame) {

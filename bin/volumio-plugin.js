@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { check, load } from '../src/check.js';
-import { deploy, followLog } from '../src/deploy.js';
+import { deploy, followLog, pluginLog } from '../src/deploy.js';
+import { gitleaksVersion } from '../src/g2/secrets.js';
+import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
 
@@ -19,14 +21,25 @@ const USAGE = `Usage:
   volumio-plugin logs <device> [--seconds <n>]
 `;
 
+const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
+
 const print = (result) => {
-  const errors = result.findings.filter((f) => f.severity === 'error').length;
-  const head = `${errors ? '✖' : '✔'} ${result.id ?? result.dir}${result.source ? ` (${result.source})` : ''}`;
+  const count = (severity) => result.findings.filter((f) => f.severity === severity).length;
+  const errors = count('error');
+  const head = `${errors ? '✖' : '✔'} ${result.id ?? result.dir}${result.source ? ` (${result.source})` : ''}: ${plural(errors, 'error')}, ${plural(count('warning'), 'warning')}`;
   const lines = result.findings.flatMap((f) => [
     `  ${f.severity.padEnd(7)} ${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ''}  ` : ''}${f.message}`,
     ...(f.fix ? [`        fix: ${f.fix}`] : []),
   ]);
   return [head, ...lines].join('\n') + '\n';
+};
+
+// ShellCheck and gitleaks are optional on a laptop: say so, or a pass looks like they ran.
+const notRunHere = () => {
+  const missing = [['ShellCheck', shellcheckVersion()], ['gitleaks', gitleaksVersion()]].filter(([, version]) => !version).map(([name]) => name);
+  if (!missing.length) return '';
+  const one = missing.length === 1;
+  return `Not checked here: ${missing.join(' and ')} ${one ? 'is' : 'are'} not installed. The Volumio build runs ${one ? 'it' : 'them'}\n`;
 };
 
 // Strict: an unknown option, or an option whose value looks like another option, is a usage error.
@@ -89,7 +102,7 @@ const commands = {
   check(args) {
     const { values, positionals: dirs } = parse(args, { built: { type: 'boolean' }, json: { type: 'boolean' } });
     const results = (dirs.length ? dirs : ['.']).map((dir) => check(dir, { built: values.built }));
-    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map(print).join(''));
+    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map(print).join('') + notRunHere());
     return results.some((r) => r.findings.some((f) => f.severity === 'error')) ? 1 : 0;
   },
   package(args) {
@@ -98,6 +111,8 @@ const commands = {
     const result = packagePlugin(dir, { out: values.out, epoch: epochOf(dir), meta });
     process.stdout.write(print({ id: result.provenance.id, findings: result.provenance.gates.findings }));
     process.stdout.write(`${result.zip}\nsha256 ${result.sha256}\n`);
+    // stdout carries only the findings, the zip and its sha256.
+    process.stderr.write(notRunHere());
     // --report-only: gate errors are reported, not fatal; a build that cannot run still exits 1.
     return result.ok || values['report-only'] ? 0 : 1;
   },
@@ -123,7 +138,10 @@ const commands = {
     } finally {
       if (out) rmSync(out, { recursive: true, force: true });
     }
-    process.stdout.write(result.log);
+    // A plugin that did not start may fail for a reason anywhere in the log: then all of it.
+    const log = result.started ? pluginLog(result.log, plugin.id) : { text: result.log, hidden: 0 };
+    process.stdout.write(log.text);
+    if (log.hidden) process.stdout.write(`(${log.hidden} more lines about the rest of the device left out)\n`);
     process.stdout.write(result.started
       ? `✔ ${plugin.id} is running on ${host}\n`
       : `✖ ${plugin.id} did not start on ${host}: the log above says why\n`);
@@ -147,7 +165,9 @@ const commands = {
 };
 
 const [command, ...args] = process.argv.slice(2);
-if (!commands[command]) {
+if (['help', '--help', '-h'].includes(command) || args.some((a) => a === '--help' || a === '-h')) {
+  process.stdout.write(USAGE);
+} else if (!commands[command]) {
   process.exitCode = usage();
 } else {
   try {
