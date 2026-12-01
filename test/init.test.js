@@ -40,6 +40,8 @@ for (const [type, own] of [['music_service', true], ['miscellanea', false]]) {
     const { NODE_TEST_CONTEXT, ...env } = process.env;
     const result = spawnSync('npm', ['test'], { cwd: dir, encoding: 'utf8', env });
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    // The fake Volumio is a helper, not a test file.
+    assert.doesNotMatch(result.stdout, /volumio\.js/);
   });
 }
 

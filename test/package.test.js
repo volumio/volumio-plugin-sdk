@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin } from '../src/package.js';
 
@@ -120,6 +121,33 @@ test('packages a plugin: zip at root, no tests or git, sha256 and provenance nex
   assert.equal(provenance.sha256, result.sha256);
   assert.equal(provenance.source.commit, 'abc');
   assert.deepEqual(provenance.gates, { errors: 0, warnings: 0, findings: [] });
+});
+
+test('without an architecture, the build targets this machine when the plugin declares it, else the first it declares', () => {
+  const host = archOf(process.arch);
+  const other = ['armhf', 'amd64', 'arm64'].find((a) => a !== host);
+  const { arch, ...rest } = options(mkdtempSync(join(tmpdir(), 'vpk-out-')));
+  const built = (arches) => packagePlugin(plugin({ 'volumio-plugin.json': { ...manifest, arch: arches } }), rest).provenance.arch;
+  assert.equal(built([other, host]), host);
+  assert.equal(built([other]), other);
+});
+
+test('what only the developer reads does not ship, nor an earlier package in the plugin folder', () => {
+  const src = plugin({ 'AGENTS.md': '#', 'CLAUDE.md': '@AGENTS.md', 'VOLUMIO_API.md': '#', '.gitignore': 'node_modules/' });
+  const out = join(src, 'dist-plugin');
+  packagePlugin(src, options(out));
+  const result = packagePlugin(src, options(out));
+  const list = spawnSync('unzip', ['-Z1', result.zip], { encoding: 'utf8' }).stdout.trim().split('\n');
+  assert.deepEqual(list, ['LICENSE', 'README.md', 'i18n/strings_en.json', 'index.js', 'package.json', 'volumio-plugin.json']);
+});
+
+test('package outside a git checkout dates the zip now and says it is not reproducible', () => {
+  const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
+  const { SOURCE_DATE_EPOCH, ...env } = process.env;
+  const cli = fileURLToPath(new URL('../bin/volumio-plugin.js', import.meta.url));
+  const run = spawnSync(process.execPath, [cli, 'package', plugin(), '--out', out], { encoding: 'utf8', env });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /not reproducible/);
 });
 
 test('an out folder relative to the working directory, as the CLI default dist-plugin', () => {
