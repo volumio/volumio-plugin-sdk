@@ -27,7 +27,7 @@ The developer edits only `volumio-plugin.json`: `package` writes `name`, `versio
 npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built] [--json]
 ```
 
-`check` runs gate G1 and exits 1 when any error is found. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read through the v1 shim (`package.json` → `volumio_info`): the v2-only fields (`function`, `permissions`) show as `todo`, not as errors.
+`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, `check` says it did not run here (`package` says so on stderr). `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read through the v1 shim (`package.json` → `volumio_info`): the v2-only fields (`function`, `permissions`) show as `todo`, not as errors.
 
 | Rule | Checks |
 | --- | --- |
@@ -47,7 +47,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin deploy <device> [plugin-dir] [-
 npx --package=@volumio/plugin-sdk volumio-plugin logs <device> [--seconds <n>]
 ```
 
-`deploy` installs a plugin on a Volumio of the local network and starts it, as the web UI would: no SSH. It builds the package as `package` does (a plugin with native modules is built for the device with `scripts/build.sh` and passed with `--zip`), serves it from this machine at an unguessable URL on the interface that reaches the device, and asks the device to install it from there. The device's live log is on while the plugin starts, and `deploy` prints it, then exits 1 if the plugin did not start.
+`deploy` installs a plugin on a Volumio of the local network and starts it, as the web UI would: no SSH. It builds the package as `package` does (a plugin with native modules is built for the device with `scripts/build.sh` and passed with `--zip`), serves it from this machine at an unguessable URL on the interface that reaches the device, and asks the device to install it from there. The device's live log is on while the plugin starts. `deploy` prints the lines that name the plugin and every warning and error with its stack, and says how many other lines it left out; when the plugin did not start, it prints the whole log and exits 1. A device it cannot reach gets a hint: the same network, and the IP address rather than a `.local` name.
 
 A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`. Both need Node 22 or later, for its built-in WebSocket; the rest of the CLI runs on Node 20.
 

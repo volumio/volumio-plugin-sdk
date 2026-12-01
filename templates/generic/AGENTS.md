@@ -34,7 +34,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin deploy <device> .
 npx --package=@volumio/plugin-sdk volumio-plugin logs <device> --seconds 30
 ```
 
-`<device>` is the address of a Volumio on the same network, such as `volumio.local` or `192.168.1.20`: ask the person for it. `deploy` builds the plugin, installs it, starts it, and prints what the device logged meanwhile; read that log when something fails. `deploy` reboots the device to load the new code, which stops the music for a minute or two: ask the person before the first deploy. `logs` prints the device's log as it is written. Both need Node 22 or later.
+`<device>` is the IP address of a Volumio on the same network, such as `192.168.1.20`: ask the person for it. `volumio.local` does not resolve on every computer. `deploy` builds the plugin, installs it, starts it, and prints what the device logged meanwhile: the lines that name the plugin and every warning and error, or the whole log when the plugin did not start. Read it when something fails. Start each line the plugin logs with its id, as the template does, so `deploy` shows it. `deploy` reboots the device to load the new code, which stops the music for a minute or two: ask the person before the first deploy. `logs` prints the device's log as it is written. Both need Node 22 or later.
 
 ## Rules the gates enforce
 

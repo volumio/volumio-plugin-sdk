@@ -181,3 +181,24 @@ export async function followLog(host, write, until, { connectTo = connect } = {}
     socket.close();
   }
 }
+
+const LEVEL = /^(error|warn)\b/i;
+const STACK = /^\s+at\s/;
+
+/**
+ * The lines of a device log that name the plugin, and every warning and error with the stack under it.
+ * The plugin's own lines name it when they start with its id, as the template's do.
+ * @returns {{ text: string, hidden: number }}
+ */
+export function pluginLog(log, id) {
+  const names = new RegExp(`\\b${id}\\b`);
+  const lines = log.split('\n');
+  const last = lines.pop();
+  let inError = false;
+  const kept = lines.filter((line) => {
+    if (STACK.test(line)) return inError;
+    inError = LEVEL.test(line);
+    return inError || names.test(line);
+  });
+  return { text: [...kept, last].join('\n'), hidden: lines.length - kept.length };
+}
