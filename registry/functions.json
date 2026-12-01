@@ -26,6 +26,7 @@
   {"id":"korean-radio","title":"Korean radio","plugin":"personal_radio"},
   {"id":"lyrion-server","title":"Lyrion Music Server","plugin":"lyrion"},
   {"id":"dlna-server","title":"DLNA server","plugin":"minidlna"},
+  {"id":"m2o-radio","title":"m2o","plugin":"m2o"},
   {"id":"mixcloud","title":"Mixcloud","plugin":"mixcloud"},
   {"id":"moosbox","title":"Moosbox","plugin":"moosbox"},
   {"id":"music-your-brand","title":"Music Your Brand","plugin":"myb"},
