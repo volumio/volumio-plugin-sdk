@@ -71,7 +71,7 @@ const commands = {
     const { values, positionals: [dir] } = parse(args, { ...options, 'skip-install': { type: 'boolean' } });
     const missing = INIT_REQUIRED.filter((k) => !values[k]);
     if (!dir || missing.length) {
-      if (missing.length) process.stderr.write(`Missing ${missing.map((k) => `--${k}`).join(', ')}. --function is an id from registry/functions.json\n`);
+      if (missing.length) process.stderr.write(`Missing ${missing.map((k) => `--${k}`).join(', ')}. --function is an id from registry/functions.json, or a new one in lowercase with hyphens\n`);
       return usage();
     }
     const written = initPlugin(dir, values);

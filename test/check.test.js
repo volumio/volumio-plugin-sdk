@@ -63,9 +63,9 @@ test('a v1 plugin without a LICENSE file only gets a warning', () => {
   assert.deepEqual(rules(check(dir, opts)), ['warning G1.file.license', 'todo G1.v2-fields']);
 });
 
-test('a function outside the registry is an error', () => {
+test('a function outside the registry is a warning', () => {
   const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
-  assert.deepEqual(rules(check(dir, { functions: [] })), ['error G1.function']);
+  assert.deepEqual(rules(check(dir, { functions: [] })), ['warning G1.function']);
 });
 
 test('an invalid volumio range is an error', () => {

@@ -32,7 +32,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | Rule | Checks |
 | --- | --- |
 | `G1.schema` | The manifest against `schema/manifest.schema.json`. `gpio-buttons` and `volumio-stream-watchdog` were published with a hyphen in their id: for them that error is a warning |
-| `G1.function` | `function` is in `registry/functions.json`, the closed registry moderators curate |
+| `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
 | `G1.package-json` | A v2 source's `package.json` sets no `name`, `version` or `volumio_info`: `package` generates them from the manifest |
