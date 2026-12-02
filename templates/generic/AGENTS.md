@@ -39,11 +39,11 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> --seconds 30
 ## Rules the gates enforce
 
 - Log with `this.logger`, never `console.log`.
-- Run a program with `execFile` or `spawn` and its arguments as a list. No `exec`, no `shell: true`, no `execSync` or `spawnSync`.
+- Run a program with `execFile` or `spawn` and its arguments as a list. No `exec`, no `shell: true`, no `execSync` or `spawnSync`, under any name: `util.promisify(exec)` is still `exec`.
 - No `process.exit` and no process-wide error handlers (`uncaughtException`, `unhandledRejection`).
 - Never replace a Volumio method (`this.commandRouter.something = ...`).
 - No secrets in any file: no API keys, tokens or private keys. A key the service needs is typed by the user in the settings page.
-- `install.sh` runs with `sh` (dash) as root: POSIX shell only, `set -e`, no `pipefail`, no `|| true`. Install a system package only as `apt-get install -y <package>`, each package named in full and listed in `system.apt` in `volumio-plugin.json`. No npm, pip or dpkg there. Check every download with `sha256sum -c`. Never touch sudoers.
+- `install.sh` and `uninstall.sh` run with `sh` (dash) as root: POSIX shell only, no `pipefail`. `install.sh` makes `set -eu` its first command, never `set +e`, and has no `|| true`. Install a system package only as `apt-get install -y <package>`, each package named in full and listed in `system.apt` in `volumio-plugin.json`; `uninstall.sh` may `apt-get remove -y` those. No upgrade, no other removal, no other package manager (npm, pip, dpkg, gem, cargo and the like). Save each download to a file and check it with `sha256sum -c` against a digest written in the script; never pipe a download to a shell. Never write a sudoers rule.
 - Every production dependency has a licence and no high or critical `npm audit` advisory.
 
 ## Keep the plugin honest
