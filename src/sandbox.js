@@ -29,6 +29,9 @@ export const sandboxImage = (arch = ARCH) => `volumio-sandbox:${SANDBOX_VERSION}
 const WATCHER_IMAGE = 'alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc';
 const PLUGIN_ZIP = 'sandbox.zip';
 const POLL_MS = 1000;
+// Services start late in a boot: the plugin starts only once the process list holds still this long.
+const SETTLE_MS = 5000;
+const SETTLE_MAX_MS = 2 * 60000;
 const LOG_LINES = 15;
 
 export const TIMEOUTS = {
@@ -56,6 +59,19 @@ const docker = (...args) => {
   return r.stdout;
 };
 
+/** Waits for systemd to finish starting up and the process list to hold still for SETTLE_MS, at most SETTLE_MAX_MS. */
+async function settle(name) {
+  run(['exec', name, 'systemctl', 'is-system-running', '--wait'], { timeout: SETTLE_MAX_MS });
+  const deadline = Date.now() + SETTLE_MAX_MS;
+  let previous = processesOf(name).map((p) => p.args).sort().join('\n');
+  while (Date.now() < deadline) {
+    await sleep(SETTLE_MS);
+    const current = processesOf(name).map((p) => p.args).sort().join('\n');
+    if (current === previous) return;
+    previous = current;
+  }
+}
+
 /** Resolves with the first truthy value of check(), asked once a second; rejects after timeout. */
 const until = async (check, timeout, what) => {
   const deadline = Date.now() + timeout;
@@ -75,8 +91,18 @@ export const parseDns = (text) => [...new Set(lines(text).map((l) => l.match(QUE
 const packagesOf = (name) => new Map(lines(docker('exec', name, 'dpkg-query', '-W', '-f', '${Package} ${Version}\\n')).map((l) => l.split(' ')));
 // Links update-alternatives keeps (/usr/bin/open -> /etc/alternatives/open): package scripts make them.
 const alternativeLinks = (name) => lines(run(['exec', name, 'find', '/usr', '/etc', '-xdev', '-lname', '/etc/alternatives/*']).stdout);
-// Command lines of the running processes, without kernel threads and without this ps.
-const processesOf = (name) => lines(docker('exec', name, 'ps', '-eo', 'args=')).filter((p) => !p.startsWith('[') && p !== 'ps -eo args=');
+// The running processes: the systemd unit each runs in (from its cgroup) and its command line.
+const processesOf = (name) => lines(docker('exec', name, 'ps', '-eo', 'cgroup:512=,args='))
+  .map((l) => l.trim().match(/^(\S+)\s+(.*)$/))
+  .filter((m) => m && !m[2].startsWith('[') && !m[2].startsWith('ps -eo'))
+  .map(([, cgroup, args]) => ({ unit: cgroup.split('/').pop(), args }));
+// Unit files on the system, instances folded into their template (getty@tty1.service is getty@.service).
+const unitFilesOf = (name) => new Set(lines(docker('exec', name, 'systemctl', 'list-unit-files', '--no-legend', '--no-pager')).map((l) => l.split(/\s+/)[0]));
+const template = (unit) => unit.replace(/@[^.]*\./, '@.');
+// The plugin's processes: the backend runs the plugin's code, so what it spawns lives in
+// volumio.service; and the units its install added. ponytail: a system service the plugin starts
+// with systemctl and never stops is not counted. Upgrade path: compare unit states too.
+const pluginProcess = (unitsBefore) => ({ unit }) => unit === 'volumio.service' || (unit.endsWith('.service') && !unitsBefore.has(template(unit)));
 const systemdValue = (name, property) => run(['exec', name, 'systemctl', 'show', 'volumio', '-p', property, '--value']).stdout.trim();
 // How many times the backend restarted, plus one when it is down now.
 const restartsOf = (name) => Number(systemdValue(name, 'NRestarts') || 0) + (systemdValue(name, 'ActiveState') === 'active' ? 0 : 1);
@@ -105,6 +131,7 @@ async function boot(image, platform, name, timeouts) {
     await until(() => run(['logs', watcher]).stderr.includes('listening on'), timeouts.watcher, 'The DNS watcher did not start');
     await until(() => run(['exec', name, 'curl', '-fsS', 'localhost:3000/api/v1/getState']).status === 0,
       timeouts.boot, `Volumio did not answer in ${image}`);
+    await settle(name);
     return {
       address: lines(docker('port', name, '3000/tcp'))[0],
       dnsLines: () => lines(run(['logs', watcher]).stdout),
@@ -123,12 +150,13 @@ async function boot(image, platform, name, timeouts) {
  * again with the network cut.
  * @returns {Promise<import('./g5.js').Faults>}
  */
-async function faultRun(socket, name, box, plugin, before, restartsAtStart, timeouts) {
+async function faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) {
   try {
     const began = Date.now();
     const stopSeconds = await stopPlugin(socket, plugin, timeouts.stop).then(() => Math.round((Date.now() - began) / 1000), () => undefined);
     await sleep(timeouts.leftover);
-    const leftovers = processesOf(name).filter((p) => !before.includes(p));
+    const before = running.map((p) => p.args);
+    const leftovers = processesOf(name).filter(pluginProcess(unitsBefore)).map((p) => p.args).filter((args) => !before.includes(args));
     box.cut();
     const startedOffline = await startWithLog(socket, plugin, { restart: false, timeouts }).then((r) => r.started).finally(box.restore);
     return { restarts: restartsOf(name) - restartsAtStart, stopSeconds, leftovers, startedOffline };
@@ -148,6 +176,7 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
   const box = await boot(image, PLATFORMS[arch], name, timeouts);
   try {
     const before = packagesOf(name);
+    const unitsBefore = unitFilesOf(name);
     const since = box.dnsLines().length;
     const restartsAtStart = restartsOf(name);
     // Where the web UI's upload leaves a zip. Written from inside: /tmp is a tmpfs that docker cp does not see.
@@ -177,7 +206,7 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
         packageFiles: dpkgRan ? [...lines(docker('exec', name, 'dpkg', '-L', ...packages, ...upgraded)), ...alternativeLinks(name)] : [],
         hosts: parseDns(box.dnsLines().slice(since).join('\n')),
       };
-      const faults = started ? await faultRun(socket, name, box, plugin, running, restartsAtStart, timeouts) : undefined;
+      const faults = started ? await faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) : undefined;
       return { observation, faults, installError, started, log };
     } finally {
       socket.close();

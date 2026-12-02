@@ -16,7 +16,9 @@ const ALWAYS = ['/tmp', '/var/tmp', '/run', '/var/log', '/data/temp', '/data/con
   '/data/updatesHistoryFile', '/data/volumio-update.tmp',
   '/var/lib/apt', '/var/cache/apt', '/var/lib/dpkg', '/var/cache/debconf', '/var/cache/ldconfig', '/etc/ld.so.cache',
   // Caches of the tools install.sh runs as root.
-  '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore'];
+  '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore',
+  // PulseAudio's client state, written by whatever uses libpulse as root.
+  '/root/.config/pulse'];
 // What dpkg's triggers and maintainer scripts rewrite whenever a package is installed or upgraded.
 const PACKAGE_SIDE_EFFECTS = ['/etc/alternatives', '/var/cache/fontconfig', '/usr/share/icons', '/usr/share/mime',
   '/usr/share/glib-2.0/schemas/gschemas.compiled', '/usr/share/applications/mimeinfo.cache', '/usr/share/info/dir',
