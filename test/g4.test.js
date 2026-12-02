@@ -84,7 +84,7 @@ test('the updater, tool caches, Volumio\'s own hosts and apt\'s archives are not
   const run = {
     ...empty,
     changes: parseDiff('A /data/updatesHistoryFile\nC /var/lib/mpd/tag_cache\nA /root/.npm\nA /root/.npm/_cacache\nA /root/.config\nA /root/.config/configstore\nA /root/.config/configstore/x.json'),
-    hosts: ['updater2.volumio.org', 'archive.raspbian.org', 'registry.npmjs.org'],
+    hosts: ['updater2.volumio.org', 'prod.vlmapi.io', 'archive.raspbian.org', 'registry.npmjs.org'],
   };
   assert.deepEqual(rules(g4(manifest, run)), ['G4.network contacts registry.npmjs.org']);
 });

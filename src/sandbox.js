@@ -28,6 +28,9 @@ export const sandboxImage = (arch = ARCH) => `volumio-sandbox:${SANDBOX_VERSION}
 // the host's own architecture, whatever the sandbox's.
 const WATCHER_IMAGE = 'alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc';
 const PLUGIN_ZIP = 'sandbox.zip';
+// The sandbox's own name: the backend looks itself up, which is no host the plugin contacts.
+const HOSTNAME = 'volumio';
+const own = (host) => host === HOSTNAME || host === `${HOSTNAME}.local`;
 const POLL_MS = 1000;
 // Services start late in a boot: the plugin starts only once the process list holds still this long.
 const SETTLE_MS = 5000;
@@ -121,8 +124,7 @@ async function boot(image, platform, name, timeouts) {
   try {
     // ponytail: privileged, as systemd in Docker needs; the plugin gets root on Docker's host.
     // Fine in CI, where the VM is thrown away, and for your own plugin on your computer.
-    // A fixed hostname: the backend looks up its own name, which would otherwise be the container's random id.
-    docker('run', '-d', '-t', '--name', name, '--hostname', 'volumio', '--platform', platform, '--privileged', '--cgroupns=host',
+    docker('run', '-d', '-t', '--name', name, '--hostname', HOSTNAME, '--platform', platform, '--privileged', '--cgroupns=host',
       '-v', '/sys/fs/cgroup:/sys/fs/cgroup:rw', '--tmpfs', '/run', '--tmpfs', '/run/lock',
       '-p', '127.0.0.1::3000', image, '/sbin/init');
     docker('run', '-d', '--name', watcher, '--net', `container:${name}`, '--cap-add', 'NET_RAW', '--cap-add', 'NET_ADMIN',
@@ -204,7 +206,7 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
         changes: parseDiff(docker('diff', name)),
         packages,
         packageFiles: dpkgRan ? [...lines(docker('exec', name, 'dpkg', '-L', ...packages, ...upgraded)), ...alternativeLinks(name)] : [],
-        hosts: parseDns(box.dnsLines().slice(since).join('\n')),
+        hosts: parseDns(box.dnsLines().slice(since).join('\n')).filter((h) => !own(h)),
       };
       const faults = started ? await faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) : undefined;
       return { observation, faults, installError, started, log };

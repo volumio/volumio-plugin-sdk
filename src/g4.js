@@ -30,8 +30,9 @@ const PACKAGE_CACHES = [
   // Python byte code py3compile writes for a Debian package.
   /^\/usr\/lib\/python3\/dist-packages\/(.+\/)?__pycache__(\/|$)/,
 ];
-// Hosts the backend calls at random times, and apt's archives: what apt installs is judged by G4.apt.
-const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is',
+// Hosts the backend calls at random times (updates, telemetry, Volumio's cloud API, TuneIn's
+// directory for its own radio source), and apt's archives: what apt installs is judged by G4.apt.
+const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is', 'prod.vlmapi.io', 'opml.radiotime.com',
   'archive.raspberrypi.com', 'archive.raspbian.org', 'raspbian.raspberrypi.org', 'deb.debian.org', 'security.debian.org'];
 // Bookworm merges /bin, /sbin and /lib into /usr: dpkg lists /bin/bzip2 where docker diff shows /usr/bin/bzip2.
 const MERGED = /^\/(bin|sbin|lib|lib32|lib64|libx32)(\/|$)/;
