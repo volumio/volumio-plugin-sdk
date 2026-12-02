@@ -101,7 +101,7 @@ A repository with one plugin per top-level folder, like `volumio-plugins-sources
 
 - `<id>-<version>-<arch>.zip`: for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible
 - `<zip>.sha256`
-- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every gate finding
+- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), every gate finding
 
 It prints the findings, the zip and its sha256 on stdout (npm's output goes to stderr), and exits 1 when a gate finds an error, unless `--report-only` is given. A build that cannot run (a failing `npm install` or `npm run build`) exits 1 either way.
 

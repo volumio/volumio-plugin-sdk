@@ -43,15 +43,34 @@ export const files = (root, rel = '') =>
     return e.isFile() ? [path] : [];
   });
 
-const header = (path) => {
+const header = (path, size = 20) => {
   const fd = openSync(path, 'r');
   try {
-    const buf = Buffer.alloc(20);
-    return buf.subarray(0, readSync(fd, buf, 0, 20, 0));
+    const buf = Buffer.alloc(size);
+    return buf.subarray(0, readSync(fd, buf, 0, size, 0));
   } finally {
     closeSync(fd);
   }
 };
+
+// git's test: a NUL byte in the first 8000 bytes makes a file binary.
+const TEXT_PROBE_BYTES = 8000;
+
+/**
+ * Every file that ships outside node_modules and is not text, with its sha256 and, for an ELF file, its architecture.
+ * npm dependencies are pinned by package-lock.json; G3 checks their native modules.
+ */
+const listBinaries = (dir) =>
+  files(dir)
+    .filter((file) => !file.split('/').includes('node_modules'))
+    .sort()
+    .flatMap((file) => {
+      const path = join(dir, file);
+      const start = header(path, TEXT_PROBE_BYTES);
+      if (!start.includes(0)) return [];
+      const arch = elfArch(start);
+      return [{ file, sha256: createHash('sha256').update(readFileSync(path)).digest('hex'), ...(arch && { arch }) }];
+    });
 
 // The npm package a file belongs to: the last node_modules/<name> or node_modules/@scope/<name> in its path.
 const owner = (file) => /^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1] ?? '';
@@ -170,6 +189,7 @@ export function packagePlugin(src, { out, arch, epoch, meta = {}, functions, bas
     epoch,
     source: { repository: meta.repository, commit: meta.commit, ref: meta.ref },
     build: { runId: meta.runId, runAttempt: meta.runAttempt, workflowRef: meta.workflowRef },
+    binaries: listBinaries(stage),
     gates: { errors: count('error'), warnings: count('warning'), findings },
   };
   writeFileSync(join(out, `${name}.provenance.json`), `${JSON.stringify(provenance, null, 2)}\n`);

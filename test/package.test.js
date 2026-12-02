@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin } from '../src/package.js';
 
 const elf = (machine) => {
@@ -121,6 +122,23 @@ test('packages a plugin: zip at root, no tests or git, sha256 and provenance nex
   assert.equal(provenance.sha256, result.sha256);
   assert.equal(provenance.source.commit, 'abc');
   assert.deepEqual(provenance.gates, { errors: 0, warnings: 0, findings: [] });
+  assert.deepEqual(provenance.binaries, []);
+});
+
+test('the provenance lists every binary that ships outside node_modules, with its sha256 and ELF architecture', () => {
+  const wasm = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const src = plugin({
+    'bin/decoder': elf(40),
+    'lib/filter.wasm': wasm,
+    'lib/node_modules/x/x.node': elf(62),
+    'assets/notes.txt': 'plain text',
+  });
+  const { provenance } = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
+  const digest = (b) => createHash('sha256').update(b).digest('hex');
+  assert.deepEqual(provenance.binaries, [
+    { file: 'bin/decoder', sha256: digest(elf(40)), arch: 'armhf' },
+    { file: 'lib/filter.wasm', sha256: digest(wasm) },
+  ]);
 });
 
 test('without an architecture, the build targets this machine when the plugin declares it, else the first it declares', () => {
