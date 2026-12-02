@@ -28,7 +28,7 @@ trap 'docker volume rm "$work" > /dev/null' EXIT
 # What they print goes to stderr: stdout carries only the tag, last.
 docker run --rm -v "$work:/work" -e URL="$url" -e SHA256="$sha256" -e VOLUMIO_VERSION="$VOLUMIO_VERSION" \
   "$TOOLS_IMAGE" bash -euo pipefail -c '
-    apt-get update -qq && apt-get install -y -qq curl ca-certificates unzip fdisk e2fsprogs jq squashfs-tools > /dev/null
+    apt-get update -qq && apt-get install -y -qq curl ca-certificates unzip fdisk e2fsprogs jq squashfs-tools mtools > /dev/null
     cd /work
     curl -fsSL -o image.zip "$URL"
     echo "$SHA256  image.zip" | sha256sum -c --quiet -
@@ -42,10 +42,19 @@ docker run --rm -v "$work:/work" -e URL="$url" -e SHA256="$sha256" -e VOLUMIO_VE
       [ -s volumio_current.sqsh ] && break
       rm -f volumio_current.sqsh
     done
+    # The boot partition (config.txt, cmdline.txt): plugins for Pi hardware read and edit it.
+    boot=$(sfdisk -J disk.img | jq -r "[.partitiontable.partitions[] | select(.bootable)][0] // empty | \"\(.start):\(.size)\"")
+    [ -n "$boot" ] || { echo "no bootable partition" >&2; exit 1; }
+    dd if=disk.img of=boot.img bs=4M iflag=skip_bytes,count_bytes \
+      skip=$(( ${boot%%:*} * 512 )) count=$(( ${boot##*:} * 512 )) status=none
     rm -f disk.img part.img
     [ -s volumio_current.sqsh ] || { echo "no partition holds volumio_current.sqsh" >&2; exit 1; }
     unsquashfs -q -n -d rootfs volumio_current.sqsh
     rm volumio_current.sqsh
+    mkdir -p rootfs/boot
+    MTOOLS_SKIP_CHECK=1 mcopy -s -n -i boot.img "::*" rootfs/boot/
+    rm boot.img
+    [ -f rootfs/boot/config.txt ] || { echo "no config.txt on the boot partition" >&2; exit 1; }
     version=$(sed -n "s/^VOLUMIO_VERSION=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" rootfs/etc/os-release)
     [ "$version" = "$VOLUMIO_VERSION" ] || { echo "rootfs is $version, expected $VOLUMIO_VERSION" >&2; exit 1; }
     # A container has no disks: a mount by UUID fails local-fs.target and sends systemd to

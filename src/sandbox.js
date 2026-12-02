@@ -71,7 +71,10 @@ const QUERY = / (?:A|AAAA)\? (\S+?)\.? \(/;
 /** The names a tcpdump capture of DNS traffic looked up, once each, in the order seen. */
 export const parseDns = (text) => [...new Set(lines(text).map((l) => l.match(QUERY)?.[1]?.toLowerCase()).filter(Boolean))];
 
-const packagesOf = (name) => lines(docker('exec', name, 'dpkg-query', '-W', '-f', '${Package}\\n'));
+// Installed packages, name to version.
+const packagesOf = (name) => new Map(lines(docker('exec', name, 'dpkg-query', '-W', '-f', '${Package} ${Version}\\n')).map((l) => l.split(' ')));
+// Links update-alternatives keeps (/usr/bin/open -> /etc/alternatives/open): package scripts make them.
+const alternativeLinks = (name) => lines(run(['exec', name, 'find', '/usr', '/etc', '-xdev', '-lname', '/etc/alternatives/*']).stdout);
 // Command lines of the running processes, without kernel threads and without this ps.
 const processesOf = (name) => lines(docker('exec', name, 'ps', '-eo', 'args=')).filter((p) => !p.startsWith('[') && p !== 'ps -eo args=');
 const systemdValue = (name, property) => run(['exec', name, 'systemctl', 'show', 'volumio', '-p', property, '--value']).stdout.trim();
@@ -163,11 +166,15 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
       if (started) await sleep(timeouts.settle);
 
       // G4's facts first: G5's faults must not show up in them.
-      const packages = packagesOf(name).filter((p) => !before.includes(p));
+      const after = packagesOf(name);
+      const packages = [...after.keys()].filter((p) => !before.has(p));
+      // An upgraded package's files are the package's too; G4.apt judges only the new ones.
+      const upgraded = [...after.keys()].filter((p) => before.has(p) && before.get(p) !== after.get(p));
+      const dpkgRan = packages.length + upgraded.length > 0;
       const observation = {
         changes: parseDiff(docker('diff', name)),
         packages,
-        packageFiles: packages.length ? lines(docker('exec', name, 'dpkg', '-L', ...packages)) : [],
+        packageFiles: dpkgRan ? [...lines(docker('exec', name, 'dpkg', '-L', ...packages, ...upgraded)), ...alternativeLinks(name)] : [],
         hosts: parseDns(box.dnsLines().slice(since).join('\n')),
       };
       const faults = started ? await faultRun(socket, name, box, plugin, running, restartsAtStart, timeouts) : undefined;
@@ -221,7 +228,8 @@ export async function sandbox(zip, { arch = ARCH, image, baseline, timeouts = TI
   const tail = (text) => lines(text).slice(-LOG_LINES).join('\n');
   const findings = [
     ...(installError ? [{ rule: 'G4.install', severity: 'error', message: `Volumio could not install it\n${tail(installError)}`, fix: 'Run install.sh on a device and read its output' }] : []),
-    ...(!installError && !started ? [{ rule: 'G4.start', severity, message: `it did not start within ${timeouts.start / 1000} s\n${tail(pluginLog(log, plugin.id).text)}`, fix: 'Run volumio-plugin deploy on a device and read the log' }] : []),
+    // A warning whatever the source: the sandbox has no audio, GPIO or display hardware, and G7 decides on real devices.
+    ...(!installError && !started ? [{ rule: 'G4.start', severity: 'warning', message: `it did not start in the sandbox within ${timeouts.start / 1000} s\n${tail(pluginLog(log, plugin.id).text)}`, fix: 'If it needs hardware the sandbox lacks, nothing to do; otherwise run volumio-plugin deploy on a device and read the log' }] : []),
     ...g4(manifest, observation, { source, baseline }),
     ...(faults ? g5(faults, { source, baseline: baseline?.faults }) : []),
   ];

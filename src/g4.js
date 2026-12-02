@@ -10,9 +10,24 @@ const UNIT_DIRS = ['/etc/systemd/system', '/lib/systemd/system', '/usr/lib/syste
 // A unit file, its enable symlink in *.wants, or a drop-in folder (mpd.service.d) that changes it.
 const UNIT = /^(.+\.(service|timer|socket))(\.d)?$/;
 // Paths that change on every install whatever the plugin is; apt's own state is judged by G4.apt.
-// ponytail: fixed list, grows with what real runs show; the baseline run removes the backend's own noise.
+// ponytail: fixed list, grown from the calibration runs; the baseline run removes the rest of the
+// backend's own noise, except what it writes at random times (the updater, telemetry).
 const ALWAYS = ['/tmp', '/var/tmp', '/run', '/var/log', '/data/temp', '/data/configuration/plugins.json', '/data/telemetry',
-  '/var/lib/apt', '/var/cache/apt', '/var/lib/dpkg', '/var/cache/debconf', '/var/cache/ldconfig', '/etc/ld.so.cache'];
+  '/data/updatesHistoryFile', '/data/volumio-update.tmp',
+  '/var/lib/apt', '/var/cache/apt', '/var/lib/dpkg', '/var/cache/debconf', '/var/cache/ldconfig', '/etc/ld.so.cache',
+  // Caches of the tools install.sh runs as root.
+  '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore'];
+// What dpkg's triggers and maintainer scripts rewrite whenever a package is installed or upgraded.
+const PACKAGE_SIDE_EFFECTS = ['/etc/alternatives', '/var/cache/fontconfig', '/usr/share/icons', '/usr/share/mime',
+  '/usr/share/glib-2.0/schemas/gschemas.compiled', '/usr/share/applications/mimeinfo.cache', '/usr/share/info/dir',
+  '/usr/lib/udev/hwdb.bin', '/var/lib/systemd/deb-systemd-helper-enabled', '/var/lib/systemd/deb-systemd-user-helper-enabled'];
+const PACKAGE_CACHES = /^\/usr\/lib\/[^/]+\/(gio\/modules\/giomodule\.cache|gtk-[23]\.0\/[^/]+\/immodules\.cache|gdk-pixbuf-2\.0\/[^/]+\/loaders\.cache)$/;
+// Hosts the backend calls at random times, and apt's archives: what apt installs is judged by G4.apt.
+const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is',
+  'archive.raspberrypi.com', 'archive.raspbian.org', 'raspbian.raspberrypi.org', 'deb.debian.org', 'security.debian.org'];
+// Bookworm merges /bin, /sbin and /lib into /usr: dpkg lists /bin/bzip2 where docker diff shows /usr/bin/bzip2.
+const MERGED = /^\/(bin|sbin|lib|lib32|lib64|libx32)(\/|$)/;
+const canonical = (path) => path.replace(MERGED, '/usr/$1$2');
 
 /** Parses `docker diff` output. */
 export const parseDiff = (text) =>
@@ -44,16 +59,21 @@ export function g4(manifest, run, { source = 'v2', baseline } = {}) {
   const declared = { network: [], ...manifest, system: { apt: [], services: [], writes: [], ...manifest.system } };
   const own = [`/data/plugins/${manifest.type}/${manifest.id}`, `/data/configuration/${manifest.type}/${manifest.id}`];
 
-  const changed = minus(leaves(run.changes).map((c) => c.path), baseline && leaves(baseline.changes).map((c) => c.path));
-  const units = unitsOf(changed);
+  const paths = (changes) => leaves(changes).map((c) => canonical(c.path));
+  const changed = minus(paths(run.changes), baseline && paths(baseline.changes));
+  const packageFiles = run.packageFiles.map(canonical);
+  // A unit a package ships, and its enable links, are the package's: G4.apt judges it.
+  const packageUnits = unitsOf(packageFiles);
+  const units = unitsOf(changed).filter((u) => !packageUnits.includes(u));
   const packages = minus(run.packages, baseline?.packages);
-  const hosts = minus(run.hosts, baseline?.hosts);
+  const hosts = minus(run.hosts, [...(baseline?.hosts ?? []), ...ALWAYS_HOSTS]);
 
   // Units are judged by G4.service, so the systemd folders are left out of G4.write.
-  const allowed = [...own, ...ALWAYS, ...UNIT_DIRS, ...declared.system.writes];
+  const dpkgRan = packageFiles.length > 0;
+  const allowed = [...own, ...ALWAYS, ...UNIT_DIRS, ...declared.system.writes, ...(dpkgRan ? PACKAGE_SIDE_EFFECTS : [])];
   // A folder created on the way to an allowed path (/data/plugins/<type>) is part of it.
   const writes = topmost(changed.filter((p) =>
-    !underAny(p, allowed) && !allowed.some((root) => under(root, p)) && !run.packageFiles.includes(p)));
+    !underAny(p, allowed) && !allowed.some((root) => under(root, p)) && !packageFiles.includes(p) && !(dpkgRan && PACKAGE_CACHES.test(p))));
 
   return [
     ...packages.filter((p) => !declared.system.apt.includes(p)).map((p) =>

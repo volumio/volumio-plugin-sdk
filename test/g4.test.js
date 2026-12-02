@@ -59,3 +59,30 @@ test('what the sandbox does without the plugin is not the plugin', () => {
   const run = { ...baseline, changes: parseDiff('C /var\nC /var/lib\nA /var/lib/volumio-state\nA /var/lib/hello') };
   assert.deepEqual(rules(g4(manifest, run, { baseline })), ['G4.write /var/lib/hello']);
 });
+
+test('package files count under /usr whichever path dpkg lists them by, and their units are the package\'s', () => {
+  const run = {
+    changes: parseDiff(['C /usr', 'C /usr/bin', 'A /usr/bin/bzip2', 'C /usr/lib/systemd/system', 'A /usr/lib/systemd/system/lircd.service',
+      'C /etc/systemd/system/multi-user.target.wants', 'A /etc/systemd/system/multi-user.target.wants/lircd.service'].join('\n')),
+    packages: ['jq'], packageFiles: ['/bin/bzip2', '/lib/systemd/system/lircd.service'], hosts: [],
+  };
+  assert.deepEqual(g4(manifest, run), []);
+});
+
+test('what dpkg rewrites for any package is left out only when a package was installed', () => {
+  const changes = parseDiff(['C /etc/alternatives', 'A /etc/alternatives/open', 'C /var/cache/fontconfig', 'A /var/cache/fontconfig/x.cache-8',
+    'C /usr/lib/arm-linux-gnueabihf/gio/modules/giomodule.cache'].join('\n'));
+  assert.deepEqual(g4(manifest, { ...empty, changes, packages: ['jq'], packageFiles: ['/usr/bin/jq'] }), []);
+  assert.deepEqual(rules(g4(manifest, { ...empty, changes })), [
+    'G4.write /etc/alternatives/open', 'G4.write /var/cache/fontconfig/x.cache-8', 'G4.write /usr/lib/arm-linux-gnueabihf/gio/modules/giomodule.cache',
+  ]);
+});
+
+test('the updater, tool caches, Volumio\'s own hosts and apt\'s archives are not the plugin', () => {
+  const run = {
+    ...empty,
+    changes: parseDiff('A /data/updatesHistoryFile\nA /root/.npm\nA /root/.npm/_cacache\nA /root/.config\nA /root/.config/configstore\nA /root/.config/configstore/x.json'),
+    hosts: ['updater2.volumio.org', 'archive.raspbian.org', 'registry.npmjs.org'],
+  };
+  assert.deepEqual(rules(g4(manifest, run)), ['G4.network contacts registry.npmjs.org']);
+});
