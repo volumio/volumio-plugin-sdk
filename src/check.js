@@ -52,7 +52,7 @@ const ruleFindings = ({ manifest }, functions) => {
   const findings = [];
   if (manifest.function !== undefined && !functions.includes(manifest.function)) {
     // A warning while the registry is open; one plugin per function is enforced later.
-    findings.push(warning('G1.function', `function "${manifest.function}" is not in the registry`, 'Use a registry function when one fits; otherwise keep yours and name it in your pull request'));
+    findings.push(warning('G1.function', `function "${manifest.function}" is not in the registry`, "Use a registry function when one fits; otherwise keep yours, add it to registry/functions.json with a pull request to volumio/volumio-plugin-sdk, and name it in your plugin's pull request"));
   }
   const range = manifest.engines?.volumio;
   if (typeof range === 'string' && semver.validRange(range) === null) {
