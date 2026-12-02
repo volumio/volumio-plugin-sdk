@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import semver from 'semver';
 import { validateManifest } from './manifest.js';
-import { fromV1 } from './fromV1.js';
+import { fromPackageJson } from './packageJson.js';
 import { g2, BASELINE } from './g2/index.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
@@ -22,21 +22,21 @@ const readJson = (file) => {
   }
 };
 
-/** Reads the manifest: volumio-plugin.json, else package.json through the v1 shim. */
+/** Reads the manifest: volumio-plugin.json, else package.json read as a manifest. */
 export const load = (dir) => {
-  const v2File = join(dir, 'volumio-plugin.json');
+  const manifestFile = join(dir, 'volumio-plugin.json');
   const pkgFile = join(dir, 'package.json');
   const pkg = existsSync(pkgFile) ? readJson(pkgFile) : { value: {} };
   if (pkg.error) return { failure: error('G1.json', `package.json is not valid JSON: ${pkg.error}`) };
-  if (existsSync(v2File)) {
-    const manifest = readJson(v2File);
+  if (existsSync(manifestFile)) {
+    const manifest = readJson(manifestFile);
     if (manifest.error) return { failure: error('G1.json', `volumio-plugin.json is not valid JSON: ${manifest.error}`) };
-    return { source: 'v2', manifest: manifest.value, pkg: pkg.value, todo: [], dropped: [] };
+    return { source: 'manifest', manifest: manifest.value, pkg: pkg.value, todo: [], dropped: [] };
   }
   if (!existsSync(pkgFile)) {
     return { failure: error('G1.manifest', 'No volumio-plugin.json or package.json in this folder', 'Run the command from the plugin root') };
   }
-  return { source: 'v1', pkg: pkg.value, ...fromV1(pkg.value) };
+  return { source: 'package.json', pkg: pkg.value, ...fromPackageJson(pkg.value) };
 };
 
 const SCHEMA_FIXES = {
@@ -61,10 +61,10 @@ const ruleFindings = ({ manifest }, functions) => {
   return findings;
 };
 
-// The source may keep main and i18n in a build folder (TypeScript); the built v2 package may not.
-// v1 plugins run unencrypted from the store, so for them it is only a warning.
+// The source may keep main and i18n in a build folder (TypeScript); the built package may not.
+// Plugins without volumio-plugin.json run unencrypted from the store, so for them it is only a warning.
 const builtFindings = (dir, { pkg, source }) => {
-  const report = source === 'v1' ? warning : error;
+  const report = source === 'package.json' ? warning : error;
   return [
     pkg.main !== undefined && !['index.js', './index.js'].includes(pkg.main) &&
       report('G1.main', `package.json main is "${pkg.main}"`, 'The crypter needs main = index.js at the package root'),
@@ -72,17 +72,17 @@ const builtFindings = (dir, { pkg, source }) => {
   ].filter(Boolean);
 };
 
-// v2: package generates what Volumio reads from package.json, so the source must not set it.
+// With volumio-plugin.json, package generates what Volumio reads from package.json, so the source must not set it.
 const GENERATED = ['name', 'version', 'volumio_info'];
 const generatedFindings = ({ source, pkg }) =>
-  source !== 'v2' ? [] : GENERATED.filter((k) => pkg[k] !== undefined).map((k) =>
+  source !== 'manifest' ? [] : GENERATED.filter((k) => pkg[k] !== undefined).map((k) =>
     error('G1.package-json', `package.json sets ${k}, which is generated from volumio-plugin.json`, `Remove ${k} from package.json`));
 
 const fileFindings = (dir, { source }) => {
   const names = readdirSync(dir);
   const has = (re) => names.some((n) => re.test(n));
-  // v1 plugins already state a licence in package.json; the file is required from v2 on.
-  const missingLicense = source === 'v1' ? warning : error;
+  // A plugin without volumio-plugin.json states its licence in package.json; with one, the file is required.
+  const missingLicense = source === 'package.json' ? warning : error;
   return [
     !has(/^readme/i) && error('G1.file.readme', 'README is missing', 'Add a README.md that says what the plugin does and how to set it up'),
     // LICENSE, LICENSE-MIT, COPYING (GNU), UNLICENSE, or a LICENSES folder (REUSE).
@@ -101,7 +101,7 @@ const applyG1Baseline = (findings, known = []) =>
  * @param {string} dir
  * @param {{ functions?: string[], built?: boolean, baseline?: Record<string, Record<string, number>>, g1Baseline?: Record<string, string[]> }} [options]
  *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id; g1Baseline: G1 known errors per plugin id
- * @returns {{ dir: string, source?: 'v1' | 'v2', id?: string, version?: string, findings: Finding[], dropped?: string[] }}
+ * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], dropped?: string[] }}
  */
 export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE, g1Baseline = G1_BASELINE } = {}) {
   const loaded = load(dir);
@@ -116,8 +116,8 @@ export function check(dir, { functions = REGISTRY, built = false, baseline = BAS
     ], typeof id === 'string' && Object.hasOwn(g1Baseline, id) ? g1Baseline[id] : undefined),
     ...g2(dir, { id: loaded.manifest.id, source: loaded.source, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
     ...(loaded.todo.length
-      ? [{ rule: 'G1.v2-fields', severity: 'todo', message: `v1 plugin: add ${loaded.todo.join(' and ')} in volumio-plugin.json to move to v2` }]
+      ? [{ rule: 'G1.manifest-fields', severity: 'todo', message: `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}` }]
       : []),
   ];
-  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, ...(loaded.source === 'v1' && { dropped: loaded.dropped }) };
+  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, ...(loaded.source === 'package.json' && { dropped: loaded.dropped }) };
 }

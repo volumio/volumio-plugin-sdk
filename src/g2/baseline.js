@@ -17,15 +17,15 @@ export const countByKey = (findings) =>
 
 /**
  * Known violations (within the plugin's baseline count for that rule and file) become one warning;
- * any rule and file over its count blocks. With no baseline, v1 plugins are in their grace period.
+ * any rule and file over its count blocks. With no baseline, plugins without volumio-plugin.json are in their grace period.
  * @param {Array<{ rule: string, file: string, severity: string, message: string }>} findings
  * @param {Record<string, number> | undefined} baseline
- * @param {'v1' | 'v2' | undefined} source
+ * @param {'manifest' | 'package.json' | undefined} source
  */
 export function applyBaseline(findings, baseline, source) {
   // A rule that can be wrong (gitleaks' entropy rule) reports a warning, and it stays one.
   const level = (f, severity) => (f.severity === 'warning' ? 'warning' : severity);
-  if (!baseline) return findings.map((f) => ({ ...f, severity: level(f, source === 'v1' ? 'warning' : 'error') }));
+  if (!baseline) return findings.map((f) => ({ ...f, severity: level(f, source === 'package.json' ? 'warning' : 'error') }));
   return [...groupByKey(findings)].flatMap(([key, group]) =>
     group.length <= (baseline[key] ?? 0)
       ? [{ rule: group[0].rule, severity: 'warning', file: group[0].file, message: `${group.length} known (baseline)` }]

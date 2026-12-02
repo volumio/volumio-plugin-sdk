@@ -1,18 +1,18 @@
-// volumio_info field -> v2 field. Every other volumio_info field is reported as dropped.
+// volumio_info field -> manifest field. Every other volumio_info field is reported as dropped.
 const RENAMED = { prettyName: 'title', details: 'description', icon: 'icon', changelog: 'changelog', boot_priority: 'bootPriority' };
 const MAPPED = new Set(['plugin_type', 'architectures', 'has_alsa_contribution', ...Object.keys(RENAMED)]);
 
-// Fields v1 cannot provide: the author adds them when moving to v2.
-const V2_ONLY = ['function', 'permissions'];
+// Fields package.json cannot provide: the author adds them in volumio-plugin.json.
+const MANIFEST_ONLY = ['function', 'permissions'];
 
 const defined = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
 /**
- * Reads a v1 package.json as a v2 manifest, without inventing missing values.
+ * Reads a package.json as a manifest, without inventing missing values.
  * @param {{ name?: string, version?: string, license?: string, engines?: { volumio?: string }, volumio_info?: Record<string, unknown> }} pkg
  * @returns {{ manifest: Record<string, unknown>, todo: string[], dropped: string[] }}
  */
-export function fromV1(pkg) {
+export function fromPackageJson(pkg) {
   const info = pkg.volumio_info ?? {};
   const manifest = defined({
     id: pkg.name,
@@ -27,18 +27,18 @@ export function fromV1(pkg) {
   });
   return {
     manifest,
-    todo: [...V2_ONLY],
+    todo: [...MANIFEST_ONLY],
     dropped: Object.keys(info).filter((k) => !MAPPED.has(k)),
   };
 }
 
 /**
- * The package.json Volumio reads today, from a v2 manifest: the manifest is the single source,
+ * The package.json Volumio reads today, from a manifest: the manifest is the single source,
  * so name, version, description, licence, engines.volumio and volumio_info are overwritten.
  * @param {Record<string, any>} manifest
  * @param {Record<string, any>} pkg the plugin's own package.json (main, dependencies, engines.node)
  */
-export function toV1(manifest, pkg = {}) {
+export function toPackageJson(manifest, pkg = {}) {
   return {
     ...pkg,
     name: manifest.id,
@@ -48,7 +48,7 @@ export function toV1(manifest, pkg = {}) {
     engines: { ...pkg.engines, volumio: manifest.engines?.volumio },
     volumio_info: defined({
       plugin_type: manifest.type,
-      ...Object.fromEntries(Object.entries(RENAMED).map(([v1, v2]) => [v1, manifest[v2]])),
+      ...Object.fromEntries(Object.entries(RENAMED).map(([from, to]) => [from, manifest[to]])),
       architectures: manifest.arch,
       os: ['bookworm'],
       has_alsa_contribution: manifest.permissions?.includes('aampp') || undefined,

@@ -54,7 +54,7 @@ test('maps Node architectures to Volumio ones', () => {
   assert.throws(() => archOf('ia32'), /ia32/);
 });
 
-test('lists the architectures a plugin declares, v1 or v2', () => {
+test('lists the architectures a plugin declares, with or without volumio-plugin.json', () => {
   assert.deepEqual(declaredArches(tree({ 'volumio-plugin.json': manifest })), manifest.arch);
   assert.deepEqual(declaredArches(tree({ 'package.json': { name: 'p', volumio_info: { architectures: ['armhf', 'amd64'] } } })), ['armhf', 'amd64']);
 });
@@ -206,7 +206,7 @@ test('the gates see the files the build writes', () => {
   assert.ok(result.provenance.gates.findings.some((f) => f.rule === 'G2.secret' && f.file === 'client.pem'));
 });
 
-test('a v2 package.json carries the version the build leaves in the manifest', () => {
+test('a generated package.json carries the version the build leaves in the manifest', () => {
   const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
   const src = plugin({
     'package.json': { main: 'index.js', scripts: { build: 'node bump.js' } },
@@ -218,7 +218,7 @@ test('a v2 package.json carries the version the build leaves in the manifest', (
   assert.equal(result.provenance.version, '1.2.4');
 });
 
-test('a v2 manifest without engines is a finding, not a crash', () => {
+test('a manifest without engines is a finding, not a crash', () => {
   const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
   const { engines, ...rest } = manifest;
   const result = packagePlugin(plugin({ 'volumio-plugin.json': rest, 'package.json': { main: 'index.js' } }), { ...options(out), baseline: {} });

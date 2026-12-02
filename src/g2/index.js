@@ -12,7 +12,7 @@ export const rawG2 = (dir, apt) => [...lintDir(dir), ...shellDir(dir, apt), ...s
 /**
  * Gate G2 with the plugin's baseline applied.
  * @param {string} dir
- * @param {{ id?: string, source?: 'v1' | 'v2', apt?: string[] }} plugin
+ * @param {{ id?: string, source?: 'manifest' | 'package.json', apt?: string[] }} plugin
  * @param {Record<string, Record<string, number>>} [baseline]
  */
 export const g2 = (dir, { id, source, apt }, baseline = BASELINE) => applyBaseline(rawG2(dir, apt), id && Object.hasOwn(baseline, id) ? baseline[id] : undefined, source);

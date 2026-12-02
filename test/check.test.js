@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check } from '../src/check.js';
 
-const v2Manifest = {
+const baseManifest = {
   id: 'radio_paradise',
   version: '2.1.0',
   type: 'music_service',
@@ -18,7 +18,7 @@ const v2Manifest = {
   license: 'MIT',
 };
 
-const v1Package = {
+const legacyPackage = {
   name: 'radio_paradise',
   version: '1.4.0',
   main: 'index.js',
@@ -40,86 +40,86 @@ const required = { 'README.md': '# x', LICENSE: 'MIT', 'i18n/strings_en.json': '
 const opts = { functions: ['radio-paradise'] };
 const rules = (result) => result.findings.map((f) => `${f.severity} ${f.rule}`);
 
-test('a complete v2 plugin passes', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
+test('a complete plugin passes', () => {
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
   const result = check(dir, opts);
-  assert.equal(result.source, 'v2');
+  assert.equal(result.source, 'manifest');
   assert.deepEqual(result.findings, []);
 });
 
 test('reports each missing required file of the source', () => {
-  const dir = plugin({ 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
+  const dir = plugin({ 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir, opts)), ['error G1.file.readme', 'error G1.file.license']);
 });
 
 test('a built package must also carry the English strings', () => {
-  const dir = plugin({ 'README.md': '# x', LICENSE: 'MIT', 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
+  const dir = plugin({ 'README.md': '# x', LICENSE: 'MIT', 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir, { ...opts, built: true })), ['error G1.file.i18n']);
 });
 
-test('a v1 plugin without a LICENSE file only gets a warning', () => {
+test('a plugin without volumio-plugin.json and without a LICENSE file only gets a warning', () => {
   const { LICENSE: _omit, ...noLicense } = required;
-  const dir = plugin({ ...noLicense, 'package.json': v1Package });
-  assert.deepEqual(rules(check(dir, opts)), ['warning G1.file.license', 'todo G1.v2-fields']);
+  const dir = plugin({ ...noLicense, 'package.json': legacyPackage });
+  assert.deepEqual(rules(check(dir, opts)), ['warning G1.file.license', 'todo G1.manifest-fields']);
 });
 
 test('a function outside the registry is a warning', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir, { functions: [] })), ['warning G1.function']);
 });
 
 test('an invalid volumio range is an error', () => {
-  const manifest = { ...v2Manifest, engines: { volumio: 'four', api: '1' } };
+  const manifest = { ...baseManifest, engines: { volumio: 'four', api: '1' } };
   const dir = plugin({ ...required, 'volumio-plugin.json': manifest, 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir, opts)), ['error G1.engines']);
 });
 
 test('main must be index.js in the built package, for the crypter', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: './dist/index.js' } });
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: './dist/index.js' } });
   assert.deepEqual(rules(check(dir, { ...opts, built: true })), ['error G1.main']);
 });
 
 test('the source may point main at a build folder', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: './dist/index.js' } });
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: './dist/index.js' } });
   assert.deepEqual(rules(check(dir, opts)), []);
 });
 
-test('a v1 plugin is read through the shim; new v2 fields are todo, not errors', () => {
-  const dir = plugin({ ...required, 'package.json': v1Package });
+test('a plugin without volumio-plugin.json is read from package.json; the fields only the manifest has are todo, not errors', () => {
+  const dir = plugin({ ...required, 'package.json': legacyPackage });
   const result = check(dir, opts);
-  assert.equal(result.source, 'v1');
-  assert.deepEqual(rules(result), ['todo G1.v2-fields']);
+  assert.equal(result.source, 'package.json');
+  assert.deepEqual(rules(result), ['todo G1.manifest-fields']);
   assert.deepEqual(result.dropped, ['os']);
 });
 
 test('miscellanea is not a plugin type', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': { ...v2Manifest, type: 'miscellanea' }, 'package.json': { main: 'index.js' } });
+  const dir = plugin({ ...required, 'volumio-plugin.json': { ...baseManifest, type: 'miscellanea' }, 'package.json': { main: 'index.js' } });
   const schemaErrors = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');
   assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /type']);
 });
 
-test('a v1 name with a hyphen is a schema error on id', () => {
-  const dir = plugin({ ...required, 'package.json': { ...v1Package, name: 'gpio-buttons2' } });
+test('a package.json name with a hyphen is a schema error on id', () => {
+  const dir = plugin({ ...required, 'package.json': { ...legacyPackage, name: 'gpio-buttons2' } });
   const schemaErrors = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');
   assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /id']);
 });
 
 test('a G1 error a published plugin had in the baseline is a warning for that plugin only', () => {
-  const pkg = { ...v1Package, volumio_info: { ...v1Package.volumio_info, changelog: ['1.0.0'] } };
+  const pkg = { ...legacyPackage, volumio_info: { ...legacyPackage.volumio_info, changelog: ['1.0.0'] } };
   const files = { LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': pkg };
   const g1Baseline = { radio_paradise: ['G1.file.readme', 'G1.schema|/changelog'] };
-  assert.deepEqual(rules(check(plugin(files), { ...opts, g1Baseline })), ['warning G1.schema', 'warning G1.file.readme', 'todo G1.v2-fields']);
+  assert.deepEqual(rules(check(plugin(files), { ...opts, g1Baseline })), ['warning G1.schema', 'warning G1.file.readme', 'todo G1.manifest-fields']);
   const other = plugin({ ...files, 'package.json': { ...pkg, name: 'other_plugin' } });
-  assert.deepEqual(rules(check(other, { ...opts, g1Baseline })), ['error G1.schema', 'error G1.file.readme', 'todo G1.v2-fields']);
+  assert.deepEqual(rules(check(other, { ...opts, g1Baseline })), ['error G1.schema', 'error G1.file.readme', 'todo G1.manifest-fields']);
 });
 
 test('a plugin whose id is an Object property name has no G1 baseline', () => {
-  const dir = plugin({ LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': { ...v1Package, name: 'constructor' } });
-  assert.deepEqual(rules(check(dir, { ...opts, g1Baseline: {} })), ['error G1.file.readme', 'todo G1.v2-fields']);
+  const dir = plugin({ LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': { ...legacyPackage, name: 'constructor' } });
+  assert.deepEqual(rules(check(dir, { ...opts, g1Baseline: {} })), ['error G1.file.readme', 'todo G1.manifest-fields']);
 });
 
 test('a plugin published with a hyphen in its id keeps it, with a warning', () => {
-  const dir = plugin({ ...required, 'package.json': { ...v1Package, name: 'gpio-buttons' } });
+  const dir = plugin({ ...required, 'package.json': { ...legacyPackage, name: 'gpio-buttons' } });
   const schemaFindings = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');
   assert.deepEqual(schemaFindings.map((f) => `${f.severity} ${f.path}`), ['warning /id']);
 });
@@ -135,43 +135,43 @@ test('a folder with neither manifest is a finding', () => {
 });
 
 test('the bundled registry is used when none is given', () => {
-  const manifest = { ...v2Manifest, function: 'spotify-connect' };
+  const manifest = { ...baseManifest, function: 'spotify-connect' };
   const dir = plugin({ ...required, 'volumio-plugin.json': manifest, 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir)), []);
 });
 
-test('G2 runs with G1: a v2 plugin with console.log fails', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' }, 'index.js': "console.log('x');" });
+test('G2 runs with G1: a plugin with console.log fails', () => {
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' }, 'index.js': "console.log('x');" });
   assert.deepEqual(rules(check(dir, { ...opts, baseline: {} })), ['error G2.js.console-log']);
 });
 
-test('G2 on a v1 plugin in its baseline: one warning per known rule and file', () => {
-  const dir = plugin({ ...required, 'package.json': v1Package, 'index.js': "console.log('x');\nconsole.log('y');" });
+test('G2 on a published plugin in its baseline: one warning per known rule and file', () => {
+  const dir = plugin({ ...required, 'package.json': legacyPackage, 'index.js': "console.log('x');\nconsole.log('y');" });
   const baseline = { radio_paradise: { 'G2.js.console-log|index.js': 2 } };
-  assert.deepEqual(rules(check(dir, { ...opts, baseline })), ['warning G2.js.console-log', 'todo G1.v2-fields']);
+  assert.deepEqual(rules(check(dir, { ...opts, baseline })), ['warning G2.js.console-log', 'todo G1.manifest-fields']);
 });
 
-test('a v1 built package with main in a build folder only gets a warning', () => {
-  const dir = plugin({ ...required, 'package.json': { ...v1Package, main: './dist/index.js' } });
-  assert.deepEqual(rules(check(dir, { ...opts, built: true, baseline: {} })), ['warning G1.main', 'todo G1.v2-fields']);
+test('a built package without volumio-plugin.json, with main in a build folder, only gets a warning', () => {
+  const dir = plugin({ ...required, 'package.json': { ...legacyPackage, main: './dist/index.js' } });
+  assert.deepEqual(rules(check(dir, { ...opts, built: true, baseline: {} })), ['warning G1.main', 'todo G1.manifest-fields']);
 });
 
 test('the result carries the version', () => {
-  const dir = plugin({ ...required, 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } });
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
   assert.equal(check(dir, opts).version, '2.1.0');
 });
 
 test('install.sh may apt-get install what system.apt declares, nothing else', () => {
   const script = '#!/bin/sh\nset -eu\napt-get install -y libfoo\n';
   const rules = (manifest) => check(plugin({ ...required, 'volumio-plugin.json': manifest, 'install.sh': script }), opts).findings.map((f) => f.rule);
-  assert.deepEqual(rules({ ...v2Manifest, system: { apt: ['libfoo'] } }), []);
-  assert.deepEqual(rules(v2Manifest), ['G2.shell.package-manager']);
+  assert.deepEqual(rules({ ...baseManifest, system: { apt: ['libfoo'] } }), []);
+  assert.deepEqual(rules(baseManifest), ['G2.shell.package-manager']);
   // An invalid system.apt is a schema finding, not a crash.
-  assert.deepEqual(rules({ ...v2Manifest, system: { apt: null } }), ['G1.schema', 'G2.shell.package-manager']);
+  assert.deepEqual(rules({ ...baseManifest, system: { apt: null } }), ['G1.schema', 'G2.shell.package-manager']);
 });
 
 test('a licence file under any standard name: COPYING, LICENSE-MIT, UNLICENSE, a LICENSES folder', () => {
-  const base = { 'README.md': '# x', 'i18n/strings_en.json': '{}', 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } };
+  const base = { 'README.md': '# x', 'i18n/strings_en.json': '{}', 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } };
   for (const file of ['COPYING', 'COPYING.LESSER', 'LICENSE-MIT', 'LICENCE.md', 'UNLICENSE', 'LICENSES/MIT.txt']) {
     assert.deepEqual(rules(check(plugin({ ...base, [file]: 'text' }), opts)), [], file);
   }

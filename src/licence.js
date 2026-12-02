@@ -75,10 +75,10 @@ const RULES = {
 };
 
 /**
- * G2: the licence of every installed production dependency. Missing or proprietary blocks v2;
+ * G2: the licence of every installed production dependency. Missing or proprietary blocks a plugin with volumio-plugin.json;
  * copyleft and unrecognised licences are warnings.
  * @param {string} dir the built package, after the production install
- * @param {'v1' | 'v2' | undefined} source
+ * @param {'manifest' | 'package.json' | undefined} source
  */
 export function licenceFindings(dir, source) {
   return packageDirs(dir)
@@ -97,7 +97,7 @@ export function licenceFindings(dir, source) {
       const text = (typeof licence === 'object' && licence ? licence.type : licence) || 'no licence';
       return [{
         rule: RULES[kind].rule,
-        severity: kind === 'missing' && source !== 'v1' ? 'error' : 'warning',
+        severity: kind === 'missing' && source !== 'package.json' ? 'error' : 'warning',
         file: `${pkgDir}/package.json`,
         message: `${pkg.name}@${pkg.version}: ${text}`,
         fix: RULES[kind].fix,

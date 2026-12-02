@@ -35,8 +35,8 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
-| `G1.package-json` | A v2 source's `package.json` sets no `name`, `version` or `volumio_info`: `package` generates them from the manifest |
-| `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder; a warning for v1 plugins, which state the licence in `package.json` |
+| `G1.package-json` | The source `package.json` sets no `name`, `version` or `volumio_info`: `package` generates them from the manifest |
+| `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder; a warning for a plugin without `volumio-plugin.json`, which states the licence in `package.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
 
@@ -72,8 +72,8 @@ A plugin already on the device is updated, keeping its settings. Then the device
 | `G2.shellcheck.SC*` | ShellCheck warnings and errors, checked as dash, when `shellcheck` is installed (CI always has it) |
 | `G2.secret` | No private key or service token (AWS, GitHub, Slack, Google API, Stripe) in the files the package ships; the finding names the kind, never the secret |
 | `G2.secret.*` | gitleaks' default rules on the lines the built-in patterns did not flag, when `gitleaks` is installed (CI always has it). The plugin's `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored. `generic-api-key` guesses from how random a string looks, so it is a warning |
-| `G2.audit` (`package`) | No high or critical `npm audit` advisory on the production dependencies; a warning for v1, and a warning when the audit cannot run |
-| `G2.licence` (`package`) | Every production dependency has a licence: none, `UNLICENSED` or `SEE LICENSE IN` is an error (a warning for v1), and a package with no `license` field but a licence file or a License section in its README is a warning; copyleft (GPL, LGPL, AGPL) and unrecognised licences are warnings |
+| `G2.audit` (`package`) | No high or critical `npm audit` advisory on the production dependencies; a warning for a plugin without `volumio-plugin.json`, and when the audit cannot run |
+| `G2.licence` (`package`) | Every production dependency has a licence: none, `UNLICENSED` or `SEE LICENSE IN` is an error (a warning for a plugin without `volumio-plugin.json`), and a package with no `license` field but a licence file or a License section in its README is a warning; copyleft (GPL, LGPL, AGPL) and unrecognised licences are warnings |
 
 Inline `eslint-disable` comments, `# shellcheck` directives and `.shellcheckrc` are ignored: a plugin cannot switch a check off. `registry/g2-baseline.json` holds the violations each published plugin has today: they show as one warning per rule and file, and any new one blocks. A v1 plugin with no baseline gets warnings; a v2 plugin gets errors. Regenerate it with `node scripts/g2-baseline.js <plugins-dir>`, in the build container, which has the ShellCheck and gitleaks versions CI pins (`scripts/install-tools.sh`).
 
@@ -110,7 +110,7 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 | Rule | Checks |
 | --- | --- |
 | `G3.native-arch` | Every package with `.node` modules has one built for the target architecture, and its `build/` ones all are |
-| `G3.lockfile` | `package-lock.json` is committed; a warning for v1 plugins |
+| `G3.lockfile` | `package-lock.json` is committed; a warning for a plugin without `volumio-plugin.json` |
 
 ## G4 and G5: sandbox
 

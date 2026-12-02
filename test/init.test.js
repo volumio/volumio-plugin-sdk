@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initPlugin } from '../src/init.js';
 import { check } from '../src/check.js';
-import { toV1 } from '../src/fromV1.js';
+import { toPackageJson } from '../src/packageJson.js';
 
 const FUNCTION = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8'))[0].id;
 const options = { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My "best" radio', description: 'Plays my radio' };
@@ -90,7 +90,7 @@ test('an id starting with a digit still gives a valid class name', (t) => {
 test('the package.json Volumio reads comes from the manifest', () => {
   const manifest = { id: 'my_radio', version: '1.2.0', type: 'music_service', title: 'My radio', description: 'Plays', icon: 'fa-music',
     engines: { volumio: '>=4.0.0 <5.0.0', api: '1' }, arch: ['armhf', 'amd64'], license: 'MIT' };
-  assert.deepEqual(toV1(manifest, { private: true, main: 'index.js', engines: { node: '>=20' }, dependencies: { kew: '^0.7.0' } }), {
+  assert.deepEqual(toPackageJson(manifest, { private: true, main: 'index.js', engines: { node: '>=20' }, dependencies: { kew: '^0.7.0' } }), {
     private: true, main: 'index.js', dependencies: { kew: '^0.7.0' },
     name: 'my_radio', version: '1.2.0', description: 'Plays', license: 'MIT',
     engines: { node: '>=20', volumio: '>=4.0.0 <5.0.0' },
@@ -98,7 +98,7 @@ test('the package.json Volumio reads comes from the manifest', () => {
   });
 });
 
-test('a v2 source may not set what package generates', (t) => {
+test('a source with volumio-plugin.json may not set what package generates', (t) => {
   const dir = tmp(t);
   initPlugin(dir, options);
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...json(dir, 'package.json'), name: 'x', version: '1.0.0', volumio_info: {} }));

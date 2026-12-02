@@ -22,8 +22,8 @@ for (const [tool, wanted, found] of pinned) {
 }
 
 const idOf = (dir) => {
-  const v2 = join(dir, 'volumio-plugin.json');
-  return JSON.parse(readFileSync(existsSync(v2) ? v2 : join(dir, 'package.json'), 'utf8'))[existsSync(v2) ? 'id' : 'name'];
+  const manifest = join(dir, 'volumio-plugin.json');
+  return JSON.parse(readFileSync(existsSync(manifest) ? manifest : join(dir, 'package.json'), 'utf8'))[existsSync(manifest) ? 'id' : 'name'];
 };
 
 const entries = readdirSync(root)
