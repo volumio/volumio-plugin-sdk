@@ -110,9 +110,9 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 | `G3.native-arch` | Every package with `.node` modules has one built for the target architecture, and its `build/` ones all are |
 | `G3.lockfile` | `package-lock.json` is committed; a warning for v1 plugins |
 
-## G4: sandbox
+## G4 and G5: sandbox
 
-G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. Errors for v2 plugins, warnings for v1:
+G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then stops the plugin and starts it again with the network cut. Errors for v2 plugins, warnings for v1:
 
 | Rule | Checks |
 | --- | --- |
@@ -122,8 +122,12 @@ G4 boots a real Volumio release in a container, installs the plugin package thro
 | `G4.service` | Every systemd unit added or changed is in `system.services` |
 | `G4.write` | Every path written outside the plugin's own folders is in `system.writes` or belongs to a declared package |
 | `G4.network` | Every name looked up is in `network` |
+| `G5.stop` | The plugin stops within 10 seconds |
+| `G5.leftover` | No process the plugin started keeps running after it stopped |
+| `G5.offline` | With new connections out and DNS refused, the plugin still starts within 30 seconds |
+| `G5.crash` | Volumio's backend does not restart or die while the plugin runs |
 
-What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps and subtracts what that run changed and looked up.
+What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps and subtracts what that run changed, looked up and left running. The sandbox has no sound card, so faults during playback are left to the fleet.
 
 Build the image once with Docker; it needs about 13 GB free on Docker's disk. It is the root filesystem of the pinned V4 Raspberry Pi release (`VOLUMIO_VERSION`, the URL and its sha256 in the script), armhf, with the disk mounts taken out of `fstab` so systemd boots in a container:
 

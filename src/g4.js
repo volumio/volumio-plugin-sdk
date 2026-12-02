@@ -11,7 +11,7 @@ const UNIT_DIRS = ['/etc/systemd/system', '/lib/systemd/system', '/usr/lib/syste
 const UNIT = /^(.+\.(service|timer|socket))(\.d)?$/;
 // Paths that change on every install whatever the plugin is; apt's own state is judged by G4.apt.
 // ponytail: fixed list, grows with what real runs show; the baseline run removes the backend's own noise.
-const ALWAYS = ['/tmp', '/var/tmp', '/run', '/var/log', '/data/temp', '/data/configuration/plugins.json',
+const ALWAYS = ['/tmp', '/var/tmp', '/run', '/var/log', '/data/temp', '/data/configuration/plugins.json', '/data/telemetry',
   '/var/lib/apt', '/var/cache/apt', '/var/lib/dpkg', '/var/cache/debconf', '/var/cache/ldconfig', '/etc/ld.so.cache'];
 
 /** Parses `docker diff` output. */

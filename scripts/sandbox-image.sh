@@ -25,6 +25,7 @@ work=$(docker volume create)
 trap 'docker volume rm "$work" > /dev/null' EXIT
 
 # The tools run on the host's own architecture: they only read the image, they run nothing in it.
+# What they print goes to stderr: stdout carries only the tag, last.
 docker run --rm -v "$work:/work" -e URL="$url" -e SHA256="$sha256" -e VOLUMIO_VERSION="$VOLUMIO_VERSION" \
   "$TOOLS_IMAGE" bash -euo pipefail -c '
     apt-get update -qq && apt-get install -y -qq curl ca-certificates unzip fdisk e2fsprogs jq squashfs-tools > /dev/null
@@ -51,7 +52,7 @@ docker run --rm -v "$work:/work" -e URL="$url" -e SHA256="$sha256" -e VOLUMIO_VE
     # emergency mode, so the backend never starts. Keep only the tmpfs and proc lines.
     sed -i -E "/^(UUID|LABEL|PARTUUID|\/dev)/d" rootfs/etc/fstab
     # udev in a container never sees eth0: without this the boot waits 90 s for it.
-    ln -sf /dev/null "rootfs/etc/systemd/system/ifup@eth0.service"'
+    ln -sf /dev/null "rootfs/etc/systemd/system/ifup@eth0.service"' >&2
 
 docker run --rm -v "$work:/work" "$TOOLS_IMAGE" \
   bash -euo pipefail -c 'tar -C /work/rootfs --numeric-owner -cf - .' |

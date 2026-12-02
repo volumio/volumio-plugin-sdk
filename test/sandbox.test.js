@@ -1,7 +1,7 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packagePlugin } from '../src/package.js';
@@ -9,13 +9,14 @@ import { parseDns, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox
 
 const HELLO = new URL('../examples/hello', import.meta.url);
 
-// The hello example packaged, with install.sh replaced when given, or removed when null.
-const pkg = (t, install) => {
+// The hello example packaged, with install.sh replaced when given, or removed when null, and index.js replaced when given.
+const pkg = (t, install, index) => {
   const dir = mkdtempSync(join(tmpdir(), 'sandbox-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(HELLO, join(dir, 'src'), { recursive: true });
   if (install === null) rmSync(join(dir, 'src', 'install.sh'));
   else if (install) writeFileSync(join(dir, 'src', 'install.sh'), `#!/bin/sh\n${install}\n`);
+  if (index) writeFileSync(join(dir, 'src', 'index.js'), index);
   return packagePlugin(join(dir, 'src'), { out: join(dir, 'out'), epoch: 1700000000 }).zip;
 };
 const rules = ({ findings }) => findings.map((f) => `${f.rule} ${f.path ?? f.message.split('\n')[0]}`);
@@ -66,4 +67,12 @@ test('undeclared writes, units and hosts are reported', { skip }, async (t) => {
 test('a failing install.sh fails the install', { skip }, async (t) => {
   const [first] = rules(await sandbox(pkg(t, 'echo broken >&2; exit 3'), { baseline }));
   assert.equal(first, 'G4.install Volumio could not install it');
+});
+
+test('a process the plugin leaves running after its stop is reported', { skip }, async (t) => {
+  const index = readFileSync(new URL('index.js', `${HELLO}/`), 'utf8').replace(
+    "this.logger.info('Hello from hello_volumio');",
+    "require('child_process').spawn('sleep', ['600'], { detached: true, stdio: 'ignore' }).unref();",
+  );
+  assert.deepEqual(rules(await sandbox(pkg(t, undefined, index), { baseline })), ['G5.leftover still running after the plugin stopped: sleep 600']);
 });
