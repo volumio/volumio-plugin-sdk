@@ -6,6 +6,7 @@ import { fromV1 } from './fromV1.js';
 import { g2, BASELINE } from './g2/index.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
+export const G1_BASELINE = JSON.parse(readFileSync(new URL('../registry/g1-baseline.json', import.meta.url), 'utf8'));
 
 /** @typedef {{ rule: string, severity: 'error' | 'warning' | 'todo', message: string, fix?: string, path?: string }} Finding */
 
@@ -42,13 +43,10 @@ const SCHEMA_FIXES = {
   '/id': 'Use 2-64 letters, digits and underscores; no hyphens, the crypter rejects them',
 };
 
-// Published before the id pattern: a new id would orphan the installed copies, so theirs is only a warning.
-const LEGACY_IDS = new Set(['gpio-buttons', 'volumio-stream-watchdog']);
-
 const schemaFindings = (manifest, todo) =>
   validateManifest(manifest)
     .filter((e) => !todo.includes(e.path.slice(1)))
-    .map((e) => (e.path === '/id' && LEGACY_IDS.has(manifest.id) ? warning : error)('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
+    .map((e) => error('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
 
 const ruleFindings = ({ manifest }, functions) => {
   const findings = [];
@@ -91,21 +89,30 @@ const fileFindings = (dir, { source }) => {
   ].filter(Boolean);
 };
 
+export const g1Key = (f) => (f.path ? `${f.rule}|${f.path}` : f.rule);
+
+// An error a published plugin already had when the rules arrived is a warning for it; any other still blocks.
+const applyG1Baseline = (findings, known = []) =>
+  findings.map((f) => (f.severity === 'error' && known.includes(g1Key(f)) ? { ...f, severity: 'warning', message: `${f.message} (known, baseline)` } : f));
+
 /**
  * Gate G1 on one plugin folder.
  * @param {string} dir
- * @param {{ functions?: string[], built?: boolean, baseline?: Record<string, Record<string, number>> }} [options]
- *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id
+ * @param {{ functions?: string[], built?: boolean, baseline?: Record<string, Record<string, number>>, g1Baseline?: Record<string, string[]> }} [options]
+ *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id; g1Baseline: G1 known errors per plugin id
  * @returns {{ dir: string, source?: 'v1' | 'v2', id?: string, version?: string, findings: Finding[], dropped?: string[] }}
  */
-export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE } = {}) {
+export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE, g1Baseline = G1_BASELINE } = {}) {
   const loaded = load(dir);
   if (loaded.failure) return { dir, findings: [loaded.failure] };
+  const { id } = loaded.manifest;
   const findings = [
-    ...schemaFindings(loaded.manifest, loaded.todo),
-    ...ruleFindings(loaded, functions),
-    ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
-    ...fileFindings(dir, loaded),
+    ...applyG1Baseline([
+      ...schemaFindings(loaded.manifest, loaded.todo),
+      ...ruleFindings(loaded, functions),
+      ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
+      ...fileFindings(dir, loaded),
+    ], typeof id === 'string' && Object.hasOwn(g1Baseline, id) ? g1Baseline[id] : undefined),
     ...g2(dir, { id: loaded.manifest.id, source: loaded.source, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
     ...(loaded.todo.length
       ? [{ rule: 'G1.v2-fields', severity: 'todo', message: `v1 plugin: add ${loaded.todo.join(' and ')} in volumio-plugin.json to move to v2` }]

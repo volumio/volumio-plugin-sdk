@@ -98,6 +98,20 @@ test('a v1 name with a hyphen is a schema error on id', () => {
   assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /id']);
 });
 
+test('a G1 error a published plugin had in the baseline is a warning for that plugin only', () => {
+  const pkg = { ...v1Package, volumio_info: { ...v1Package.volumio_info, changelog: ['1.0.0'] } };
+  const files = { LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': pkg };
+  const g1Baseline = { radio_paradise: ['G1.file.readme', 'G1.schema|/changelog'] };
+  assert.deepEqual(rules(check(plugin(files), { ...opts, g1Baseline })), ['warning G1.schema', 'warning G1.file.readme', 'todo G1.v2-fields']);
+  const other = plugin({ ...files, 'package.json': { ...pkg, name: 'other_plugin' } });
+  assert.deepEqual(rules(check(other, { ...opts, g1Baseline })), ['error G1.schema', 'error G1.file.readme', 'todo G1.v2-fields']);
+});
+
+test('a plugin whose id is an Object property name has no G1 baseline', () => {
+  const dir = plugin({ LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': { ...v1Package, name: 'constructor' } });
+  assert.deepEqual(rules(check(dir, { ...opts, g1Baseline: {} })), ['error G1.file.readme', 'todo G1.v2-fields']);
+});
+
 test('a plugin published with a hyphen in its id keeps it, with a warning', () => {
   const dir = plugin({ ...required, 'package.json': { ...v1Package, name: 'gpio-buttons' } });
   const schemaFindings = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromV1 } from '../src/fromV1.js';
+import { fromV1, toV1 } from '../src/fromV1.js';
 
 const v1 = () => ({
   name: 'radio_paradise',
@@ -55,4 +55,25 @@ test('does not mutate its input', () => {
   const before = JSON.stringify(pkg);
   fromV1(pkg);
   assert.equal(JSON.stringify(pkg), before);
+});
+
+test('has_alsa_contribution maps to the aampp permission, not to dropped', () => {
+  const pkg = v1();
+  const { manifest, dropped } = fromV1({ ...pkg, volumio_info: { ...pkg.volumio_info, has_alsa_contribution: true } });
+  assert.deepEqual(manifest.permissions, ['aampp']);
+  assert.deepEqual(dropped, ['os']);
+});
+
+test('toV1 opts the plugin in to ALSA contributions from the aampp permission', () => {
+  const { manifest } = fromV1(v1());
+  assert.equal(toV1({ ...manifest, permissions: ['playback', 'aampp'] }).volumio_info.has_alsa_contribution, true);
+  assert.equal('has_alsa_contribution' in toV1({ ...manifest, permissions: ['playback'] }).volumio_info, false);
+});
+
+test('a v1 package.json keeps through the round trip every volumio_info field the manifest maps', () => {
+  const pkg = v1();
+  const withAlsa = { ...pkg, volumio_info: { ...pkg.volumio_info, has_alsa_contribution: true } };
+  for (const source of [pkg, withAlsa]) {
+    assert.deepEqual(toV1(fromV1(source).manifest, source).volumio_info, source.volumio_info);
+  }
 });
