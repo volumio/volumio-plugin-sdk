@@ -26,7 +26,7 @@ const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
 const print = (result) => {
   const count = (severity) => result.findings.filter((f) => f.severity === severity).length;
   const errors = count('error');
-  const head = `${errors ? '✖' : '✔'} ${result.id ?? result.dir}${result.source ? ` (${result.source})` : ''}: ${plural(errors, 'error')}, ${plural(count('warning'), 'warning')}`;
+  const head = `${errors ? '✖' : '✔'} ${result.id ?? result.dir}: ${plural(errors, 'error')}, ${plural(count('warning'), 'warning')}`;
   const lines = result.findings.flatMap((f) => [
     `  ${f.severity.padEnd(7)} ${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ''}  ` : ''}${f.message}`,
     ...(f.fix ? [`        fix: ${f.fix}`] : []),
