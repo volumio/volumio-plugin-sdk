@@ -211,7 +211,8 @@ test('a v2 manifest without engines is a finding, not a crash', () => {
 test('package --report-only reports gate errors without failing, but a build that cannot run still fails', () => {
   const cli = (dir, ...flags) => spawnSync(process.execPath, [new URL('../bin/volumio-plugin.js', import.meta.url).pathname, 'package', dir, '--out', mkdtempSync(join(tmpdir(), 'vpk-out-')), ...flags],
     { encoding: 'utf8', env: { ...process.env, SOURCE_DATE_EPOCH: '1700000000' } });
-  const noReadme = plugin();
+  // A plugin outside the G1 baseline: example_plugin was published without a README.
+  const noReadme = plugin({ 'volumio-plugin.json': { ...manifest, id: 'new_plugin' } });
   rmSync(join(noReadme, 'README.md'));
 
   const strict = cli(noReadme);
@@ -219,7 +220,7 @@ test('package --report-only reports gate errors without failing, but a build tha
   assert.match(strict.stdout, /G1\.file\.readme/);
   const report = cli(noReadme, '--report-only');
   assert.equal(report.status, 0, report.stderr);
-  assert.match(report.stdout, /^✖ example_plugin: 1 error, no warnings\n[\s\S]*G1\.file\.readme[\s\S]*\.zip\nsha256 [0-9a-f]{64}\n$/);
+  assert.match(report.stdout, /^✖ new_plugin: 1 error, no warnings\n[\s\S]*G1\.file\.readme[\s\S]*\.zip\nsha256 [0-9a-f]{64}\n$/);
 
   const broken = plugin({ 'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'exit 3' } } });
   const failed = cli(broken, '--report-only');

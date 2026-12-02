@@ -1,6 +1,6 @@
 // volumio_info field -> v2 field. Every other volumio_info field is reported as dropped.
 const RENAMED = { prettyName: 'title', details: 'description', icon: 'icon', changelog: 'changelog', boot_priority: 'bootPriority' };
-const MAPPED = new Set(['plugin_type', 'architectures', ...Object.keys(RENAMED)]);
+const MAPPED = new Set(['plugin_type', 'architectures', 'has_alsa_contribution', ...Object.keys(RENAMED)]);
 
 // Fields v1 cannot provide: the author adds them when moving to v2.
 const V2_ONLY = ['function', 'permissions'];
@@ -22,6 +22,8 @@ export function fromV1(pkg) {
     engines: defined({ volumio: pkg.engines?.volumio, api: '1' }),
     arch: Array.isArray(info.architectures) ? [...info.architectures] : info.architectures,
     license: pkg.license,
+    // Volumio puts a plugin's ALSA snippet in the chain only where this flag is set.
+    permissions: info.has_alsa_contribution === true ? ['aampp'] : undefined,
   });
   return {
     manifest,
@@ -49,6 +51,7 @@ export function toV1(manifest, pkg = {}) {
       ...Object.fromEntries(Object.entries(RENAMED).map(([v1, v2]) => [v1, manifest[v2]])),
       architectures: manifest.arch,
       os: ['bookworm'],
+      has_alsa_contribution: manifest.permissions?.includes('aampp') || undefined,
     }),
   };
 }

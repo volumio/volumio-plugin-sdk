@@ -1,0 +1,107 @@
+{
+  "audio_keepalive": [
+    "G1.file.readme"
+  ],
+  "audiophonicsonoff": [
+    "G1.file.readme"
+  ],
+  "autostart": [
+    "G1.file.readme"
+  ],
+  "backup_restore": [
+    "G1.file.readme"
+  ],
+  "Bluetoothremote": [
+    "G1.file.readme"
+  ],
+  "controradio": [
+    "G1.file.readme"
+  ],
+  "display_configuration": [
+    "G1.file.readme"
+  ],
+  "dmd2_music": [
+    "G1.file.readme"
+  ],
+  "example_plugin": [
+    "G1.file.readme"
+  ],
+  "gpio-buttons": [
+    "G1.schema|/id"
+  ],
+  "httpcaller": [
+    "G1.file.readme"
+  ],
+  "just_oled": [
+    "G1.file.readme"
+  ],
+  "lcd1602_vumeter": [
+    "G1.file.readme"
+  ],
+  "mausberry_switch": [
+    "G1.file.readme"
+  ],
+  "metaroon": [
+    "G1.file.readme"
+  ],
+  "moosbox": [
+    "G1.file.readme"
+  ],
+  "motherearthradio": [
+    "G1.file.readme"
+  ],
+  "mpdantic": [
+    "G1.file.readme"
+  ],
+  "music_services_shield": [
+    "G1.file.readme"
+  ],
+  "my_dmd2_music": [
+    "G1.file.readme"
+  ],
+  "myb": [
+    "G1.file.readme"
+  ],
+  "outcast": [
+    "G1.file.readme"
+  ],
+  "pi_screen_setup": [
+    "G1.file.readme"
+  ],
+  "rad357pl": [
+    "G1.file.readme"
+  ],
+  "radio_browser": [
+    "G1.file.readme"
+  ],
+  "radio_france": [
+    "G1.file.readme"
+  ],
+  "randomizer": [
+    "G1.file.readme"
+  ],
+  "RoonBridge": [
+    "G1.file.readme"
+  ],
+  "roseaudiosys": [
+    "G1.file.readme"
+  ],
+  "scheduledrestart": [
+    "G1.file.readme"
+  ],
+  "serialampcontroller": [
+    "G1.file.readme"
+  ],
+  "stylish_player": [
+    "G1.schema|/changelog"
+  ],
+  "unhappy_triggerhappy": [
+    "G1.file.readme"
+  ],
+  "unspike": [
+    "G1.file.readme"
+  ],
+  "volumio-stream-watchdog": [
+    "G1.schema|/id"
+  ]
+}

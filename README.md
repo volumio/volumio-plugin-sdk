@@ -19,7 +19,7 @@ Every new plugin carries instructions for coding agents, so that someone who doe
 
 `AGENTS.md` stays the same across plugin APIs. `VOLUMIO_API.md` is the one file that changes with the API: a test fails when the schema's `engines.api` and the file's title disagree.
 
-The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
+The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
 
 ## Checks
 
@@ -31,7 +31,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 
 | Rule | Checks |
 | --- | --- |
-| `G1.schema` | The manifest against `schema/manifest.schema.json`. `gpio-buttons` and `volumio-stream-watchdog` were published with a hyphen in their id: for them that error is a warning |
+| `G1.schema` | The manifest against `schema/manifest.schema.json` |
 | `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
@@ -39,6 +39,8 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.file.license` | A LICENSE file exists; a warning for v1 plugins, which state the licence in `package.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
+
+`registry/g1-baseline.json` holds the G1 errors each published plugin had when the rules arrived, recorded from `volumio-plugins-sources-bookworm` at bf4d38f: for that plugin they are warnings, and any other G1 error blocks. Among them are the hyphen in the id of `gpio-buttons` and `volumio-stream-watchdog`, and a missing README. Record it with `node scripts/g1-baseline.js <plugins-dir>`.
 
 ## Deploy to a device
 
