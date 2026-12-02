@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NOT_SHIPPED } from '../ships.js';
 
 // Credentials with a recognisable shape. Anything shipped in a plugin is public, whatever the repository's visibility.
 const PATTERNS = [
@@ -14,6 +15,10 @@ const PATTERNS = [
   { name: 'a Stripe live key', test: /\b[rs]k_live_[0-9A-Za-z]{20,}/ },
 ];
 const SKIPPED_DIRS = new Set(['node_modules', '.git']);
+// What package ships: check and package then report the same secrets.
+const ships = (rel) => !NOT_SHIPPED.has(rel.split('/')[0]) && !rel.split('/').some((part) => SKIPPED_DIRS.has(part));
+// Rules that guess from how random a string looks: they can be wrong, so they warn.
+const GUESSES = new Set(['generic-api-key']);
 // ponytail: larger files are skipped, not streamed; stream them if a plugin ever ships one.
 const MAX_BYTES = 10 * 1024 * 1024;
 const FIX = 'Remove it and revoke it: it is already public. Read secrets from the plugin settings or the device at runtime';
@@ -26,7 +31,8 @@ const files = (root, rel = '') =>
     .sort((a, b) => a.name.localeCompare(b.name))
     .flatMap((e) => {
       const path = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) return SKIPPED_DIRS.has(e.name) ? [] : files(root, path);
+      if (!ships(path)) return [];
+      if (e.isDirectory()) return files(root, path);
       return e.isFile() ? [path] : [];
     });
 
@@ -56,7 +62,7 @@ const gitleaksFindings = (dir) => {
   const work = mkdtempSync(join(tmpdir(), 'g2gl-'));
   try {
     const copy = join(work, 'plugin');
-    cpSync(dir, copy, { recursive: true, filter: (p) => !SKIPPED_DIRS.has(basename(p)) && basename(p) !== '.gitleaksignore' });
+    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (ships(relative(dir, p)) && basename(p) !== '.gitleaksignore') });
     const report = join(work, 'report.json');
     const run = spawnSync('gitleaks', ['dir', copy, '--config', GITLEAKS_CONFIG, '--gitleaks-ignore-path', work,
       '--ignore-gitleaks-allow', '--redact', '--no-banner', '--max-target-megabytes', '10', '--exit-code', '0',
@@ -66,11 +72,11 @@ const gitleaksFindings = (dir) => {
     // gitleaks scans files in parallel: sorted, so the baseline is the same on every run.
     return JSON.parse(readFileSync(report, 'utf8')).map((leak) => ({
       rule: `G2.secret.${leak.RuleID}`,
-      severity: 'error',
+      severity: GUESSES.has(leak.RuleID) ? 'warning' : 'error',
       file: relative(copy, leak.File),
       line: leak.StartLine,
-      message: `${leak.RuleID} (gitleaks) in the package`,
-      fix: FIX,
+      message: GUESSES.has(leak.RuleID) ? `${leak.RuleID} (gitleaks): a string that looks like a secret, in the package` : `${leak.RuleID} (gitleaks) in the package`,
+      fix: GUESSES.has(leak.RuleID) ? `If it is a secret: ${FIX.charAt(0).toLowerCase()}${FIX.slice(1)}` : FIX,
     })).toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
   } finally {
     rmSync(work, { recursive: true, force: true });

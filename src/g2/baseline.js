@@ -23,9 +23,11 @@ export const countByKey = (findings) =>
  * @param {'v1' | 'v2' | undefined} source
  */
 export function applyBaseline(findings, baseline, source) {
-  if (!baseline) return findings.map((f) => ({ ...f, severity: source === 'v1' ? 'warning' : 'error' }));
+  // A rule that can be wrong (gitleaks' entropy rule) reports a warning, and it stays one.
+  const level = (f, severity) => (f.severity === 'warning' ? 'warning' : severity);
+  if (!baseline) return findings.map((f) => ({ ...f, severity: level(f, source === 'v1' ? 'warning' : 'error') }));
   return [...groupByKey(findings)].flatMap(([key, group]) =>
     group.length <= (baseline[key] ?? 0)
       ? [{ rule: group[0].rule, severity: 'warning', file: group[0].file, message: `${group.length} known (baseline)` }]
-      : group.map((f) => ({ ...f, severity: 'error' })));
+      : group.map((f) => ({ ...f, severity: level(f, 'error') })));
 }

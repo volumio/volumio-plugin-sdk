@@ -72,8 +72,8 @@ test('gitleaks finds what the built-in patterns do not, and a plugin cannot sile
   });
   writeFileSync(join(dir, '.gitleaksignore'), `${dir}/index.js:generic-api-key:2\nindex.js:generic-api-key:2\n`);
   assert.deepEqual(secretFindings(dir).map((f) => `${f.rule}:${f.file}:${f.line} ${f.message}`), [
-    'G2.secret.generic-api-key:index.js:2 generic-api-key (gitleaks) in the package',
-    'G2.secret.generic-api-key:index.js:3 generic-api-key (gitleaks) in the package',
+    'G2.secret.generic-api-key:index.js:2 generic-api-key (gitleaks): a string that looks like a secret, in the package',
+    'G2.secret.generic-api-key:index.js:3 generic-api-key (gitleaks): a string that looks like a secret, in the package',
   ]);
 });
 
@@ -98,4 +98,16 @@ test('the baseline is not rewritten without the pinned gitleaks', () => {
   assert.equal(run.status, 1);
   assert.match(run.stderr, /gitleaks/);
   assert.equal(readFileSync(registry, 'utf8'), before);
+});
+
+test('secrets are looked for in what ships: a test folder at the top is not in the package', () => {
+  const key = fake('AKIA', 16);
+  const dir = tree({ 'test/fixture.js': `const k = '${key}';`, 'lib/client.js': `const k = '${key}';` });
+  assert.deepEqual(secretFindings(dir).map((f) => `${f.rule}:${f.file}`), ['G2.secret:lib/client.js']);
+});
+
+test("gitleaks' entropy rule is a warning: it can be wrong, as on the sample key of RFC 6455", { skip: !hasGitleaks && 'gitleaks not installed' }, () => {
+  const dir = tree({ 'lib/ws.js': `const headers = { 'Sec-WebSocket-Key': '${'dGhlIHNhbXBsZSBub25jZQ=='}' };\nconst apiKey = "${KEY_1}";\n` });
+  const found = secretFindings(dir);
+  assert.ok(found.length > 0 && found.every((f) => f.rule === 'G2.secret.generic-api-key' && f.severity === 'warning'), JSON.stringify(found));
 });

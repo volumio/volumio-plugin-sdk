@@ -113,14 +113,22 @@ const continued = (code, i) => {
   return text.replace(/\\\s*$/, '');
 };
 
-// Each download is checked on its own: the file it writes reaches sha256sum -c (or sha512sum -c) on a later line,
-// against a digest written in the script or a checksum file the script did not download.
+// Each download is checked on its own, on a later line: its file reaches a digest check (sha256sum -c, sha512sum -c,
+// shasum -a 256 -c) against a digest written in the script or a checksum file the script did not download or had
+// signed, or a signature check against a key the script did not download.
 // ponytail: line heuristics; a download read before its check is not seen. Parse with shfmt if that matters.
 const DOWNLOADER = /\b(curl|wget)\b/;
 // curl or wget as the command a piece runs, not a word in it: `command -v curl` downloads nothing.
 const DOWNLOAD_COMMAND = /(?:^|\$\(|`|<\(|\()\s*(?:(?:if|then|else|elif|do|while|until|!|exec|time|command)\s+)*(?:[A-Za-z_]\w*=\S*\s+)*(?:sudo\s+(?:-\S+\s+)*)?(?:\S*\/)?(?:curl|wget)\b/;
 const TO_SHELL = /\|\s*(sudo\s+)?(ba|da|z)?sh\b|\b(?:(?:ba|da|z)?sh|eval|source|\.)\s+(?:-c\s+)?["']?(?:\$\(|<\(|`)\s*(?:sudo\s+)?(?:curl|wget)\b/;
-const VERIFY = /\bsha(256|512)sum\b[^;&|]*?\s(-c|--check)\b/;
+const isDigestCheck = (piece) =>
+  (/\bsha(256|512)sum\b/.test(piece) || (/\bshasum\b/.test(piece) && /\s-a\s*(256|512)\b/.test(piece))) && /\s(-c|--check)\b/.test(piece);
+// A digest computed on a line that holds the expected one: [ "$(sha256sum f | cut -d' ' -f1)" = "<sha256>" ].
+const COMPUTES = /\b(?:sha(256|512)sum|shasum|openssl\s+dgst)\b/;
+// Signature checks, and the options that name the key they trust.
+const SIGNATURE = /\b(?:openssl\s+(?:pkeyutl|dgst)\b[^;&|]*\s-verify\b|gpgv\b|gpg\b[^;&|]*\s--verify\b|minisign\b[^;&|]*\s-V|signify\b[^;&|]*\s-V|cosign\s+verify-blob\b)/;
+const KEY_OPTIONS = new Set(['-inkey', '-verify', '--keyring', '-p', '-P', '--key']);
+const GPG_IMPORT = /\bgpg\b[^;&|]*\s--import\b/;
 const DIGEST = /\b(?:[0-9a-f]{128}|[0-9a-f]{64})\b/i;
 const DIGEST_VAR = /^\s*(?:export\s+|readonly\s+|local\s+)?([A-Za-z_]\w*)=["']?(?:[0-9a-f]{128}|[0-9a-f]{64})["']?\s*$/i;
 const unquote = (word) => word.replace(/^["']+|["')]+$/g, '');
@@ -153,10 +161,11 @@ const outputOf = (piece) => {
   return name ? `${dir}${name}` : undefined;
 };
 
-/** The checksum file a verification reads; undefined when it reads the sums from stdin. */
+/** The checksum file a digest check reads; undefined when it reads the sums from stdin. */
 const sumsFileOf = (piece) => {
   const words = piece.trim().split(/\s+/);
-  const operand = words.slice(words.findIndex((w) => /sha(256|512)sum$/.test(w)) + 1).find((w) => w === '-' || !w.startsWith('-'));
+  const args = words.slice(words.findIndex((w) => /(sha(256|512)sum|shasum)$/.test(w)) + 1);
+  const operand = args.find((w, i) => (w === '-' || !w.startsWith('-')) && !/^(-a|--algorithm)$/.test(args[i - 1] ?? ''));
   return operand && operand !== '-' ? unquote(operand) : undefined;
 };
 
@@ -174,20 +183,31 @@ const downloadFindings = (lines, code) => {
     return found.map(({ piece, k }) => ({ line: i + 1, out: pieces[k + 1]?.trim() === '|' ? undefined : outputOf(piece) }));
   });
   const outputs = downloads.map((d) => d.out).filter(Boolean);
-  const downloaded = (file) => outputs.some((o) => o === file || base(o) === base(file));
-  const checked = ({ line, out }) => out !== undefined && code.slice(line).some((c, j) => {
-    const piece = (c.match(PIECES) ?? []).find((p) => VERIFY.test(p));
-    if (!piece) return false;
-    const sums = sumsFileOf(piece);
-    if (sums) return !downloaded(sums);
-    const r = raw[line + j];
-    return (r.includes(out) || r.includes(base(out))) && hasDigest(r);
-  });
+  const same = (a, b) => a === b || base(a) === base(b);
+  const downloaded = (file) => outputs.some((o) => same(o, file));
+  const names = (r, out) => r.includes(out) || r.includes(base(out));
+  // A key imported from a download makes gpg's default keyring untrusted.
+  const taintedKeyring = code.some((c, i) => GPG_IMPORT.test(c) && (DOWNLOADER.test(c) || outputs.some((o) => names(raw[i], o))));
+  const trustedKey = (piece) => {
+    const words = piece.trim().split(/\s+/).map(unquote);
+    if (words.some((w, i) => KEY_OPTIONS.has(words[i - 1]) && downloaded(w))) return false;
+    return !(/\bgpgv?\b/.test(piece) && !words.includes('--keyring') && taintedKeyring);
+  };
+  const later = ({ line }) => code.slice(line).map((c, j) => ({ pieces: c.match(PIECES) ?? [], c, r: raw[line + j] }));
+  // The signature and the file it covers are both checked by it.
+  const signed = downloads.filter((d) => d.out !== undefined && later(d).some(({ pieces, r }) => names(r, d.out) && pieces.some((p) => SIGNATURE.test(p) && trustedKey(p))));
+  const trustedSums = (sums) => !downloaded(sums) || signed.some((d) => same(d.out, sums));
+  const checked = (d) => d.out !== undefined && (signed.includes(d) || later(d).some(({ pieces, c, r }) => {
+    const check = pieces.find(isDigestCheck);
+    const sums = check && sumsFileOf(check);
+    if (sums) return trustedSums(sums);
+    return names(r, d.out) && COMPUTES.test(c) && hasDigest(r);
+  }));
   return downloads.filter((d) => !checked(d)).map((d) => ({
     line: d.line,
     message: d.shell ? 'a download run by a shell: nothing checks it before it runs'
       : d.out === undefined ? 'a download that no checksum can check: piped, or written where the script cannot name it' : 'a download with no checksum check',
-    fix: 'Save it to a file, then check that file with sha256sum -c against a digest written in the script or shipped in the plugin',
+    fix: 'Save it to a file, then check that file with sha256sum -c against a digest written in the script or shipped in the plugin, or check its signature against a key the plugin ships',
   }));
 };
 

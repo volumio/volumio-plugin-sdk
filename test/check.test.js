@@ -163,3 +163,11 @@ test('install.sh may apt-get install what system.apt declares, nothing else', ()
   // An invalid system.apt is a schema finding, not a crash.
   assert.deepEqual(rules({ ...v2Manifest, system: { apt: null } }), ['G1.schema', 'G2.shell.package-manager']);
 });
+
+test('a licence file under any standard name: COPYING, LICENSE-MIT, UNLICENSE, a LICENSES folder', () => {
+  const base = { 'README.md': '# x', 'i18n/strings_en.json': '{}', 'volumio-plugin.json': v2Manifest, 'package.json': { main: 'index.js' } };
+  for (const file of ['COPYING', 'COPYING.LESSER', 'LICENSE-MIT', 'LICENCE.md', 'UNLICENSE', 'LICENSES/MIT.txt']) {
+    assert.deepEqual(rules(check(plugin({ ...base, [file]: 'text' }), opts)), [], file);
+  }
+  assert.deepEqual(rules(check(plugin({ ...base, 'LICENSE_NOTES.txt': 'text' }), opts)), ['error G1.file.license']);
+});

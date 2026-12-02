@@ -106,3 +106,13 @@ test('a v2 source may not set what package generates', (t) => {
     .map((k) => `package.json sets ${k}, which is generated from volumio-plugin.json`));
   assert.deepEqual(check(dir, { built: true }).findings.filter((f) => f.rule === 'G1.package-json'), []);
 });
+
+test("a new plugin takes only v-conf from Volumio, by its literal path, and ships no copy of it (GPL-3.0)", (t) => {
+  for (const type of ['music_service', 'miscellanea']) {
+    const dir = tmp(t);
+    initPlugin(dir, { ...options, type });
+    const paths = readFileSync(join(dir, 'index.js'), 'utf8').match(/['"`]\/volumio\/[^'"`]*['"`]/g);
+    assert.deepEqual(paths, ["'/volumio/node_modules/v-conf'"], type);
+    assert.equal(json(dir, 'package.json').dependencies['v-conf'], undefined, type);
+  }
+});

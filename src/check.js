@@ -85,7 +85,8 @@ const fileFindings = (dir, { source }) => {
   const missingLicense = source === 'v1' ? warning : error;
   return [
     !has(/^readme/i) && error('G1.file.readme', 'README is missing', 'Add a README.md that says what the plugin does and how to set it up'),
-    !has(/^licen[sc]e(\.(md|txt))?$/i) && missingLicense('G1.file.license', 'LICENSE is missing', 'Add a LICENSE file matching the license field'),
+    // LICENSE, LICENSE-MIT, COPYING (GNU), UNLICENSE, or a LICENSES folder (REUSE).
+    !has(/^(licen[sc]e|copying|unlicense)([-.].*)?$|^licenses$/i) && missingLicense('G1.file.license', 'LICENSE is missing', 'Add a LICENSE file matching the license field'),
   ].filter(Boolean);
 };
 

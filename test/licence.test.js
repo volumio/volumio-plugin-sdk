@@ -48,3 +48,14 @@ test('each installed dependency is checked: missing blocks v2, copyleft and unkn
   ]);
   assert.deepEqual(licenceFindings(dir, 'v1').map((f) => f.severity), ['warning', 'warning', 'warning', 'warning']);
 });
+
+test('a dependency with no license field but a licence file or README section is a warning; with neither, an error', () => {
+  const dir = installed({ ms: {}, readme: {}, bare: {} });
+  writeFileSync(join(dir, 'node_modules', 'ms', 'LICENSE'), '(The MIT License)\n');
+  writeFileSync(join(dir, 'node_modules', 'readme', 'README.md'), '# readme\n\n## License\n\nMIT\n');
+  assert.deepEqual(brief(licenceFindings(dir, 'v2')), [
+    'error G2.licence.missing bare@1.0.0: no licence',
+    'warning G2.licence.missing ms@1.0.0: no license field; licence in LICENSE',
+    'warning G2.licence.missing readme@1.0.0: no license field; licence in README.md',
+  ]);
+});
