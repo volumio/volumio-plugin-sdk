@@ -7,15 +7,10 @@ import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
 import { toV1 } from './fromV1.js';
+import { NOT_SHIPPED } from './ships.js';
 
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
-// Top-level entries that never ship: the device installs what is left.
-const NOT_SHIPPED = new Set([
-  '.git', '.github', '.gitignore', 'node_modules', 'test', 'tests', '__tests__',
-  // What init writes for the developer and their coding agent.
-  'AGENTS.md', 'CLAUDE.md', 'VOLUMIO_API.md',
-]);
 const SDK_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /** @param {string} nodeArch process.arch */

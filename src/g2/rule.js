@@ -1,6 +1,9 @@
 // One ESLint rule for every G2 JavaScript check; each messageId is the G2 rule id.
 const CHILD_PROCESS = new Set(['child_process', 'node:child_process']);
 const SYNC = new Set(['execSync', 'execFileSync', 'spawnSync']);
+// Taking one of these from child_process is the finding: no later name can hide it.
+const SINKS = new Set(['exec', ...SYNC]);
+const sinkMessage = (name) => (SYNC.has(name) ? 'G2.js.sync-exec' : 'G2.js.shell');
 const SHELL_OPTION = new Set(['spawn', 'execFile']);
 const GLOBAL_EVENTS = new Set(['uncaughtException', 'unhandledRejection']);
 const LISTEN = new Set(['on', 'once', 'addListener', 'prependListener']);
@@ -67,14 +70,29 @@ export const rule = {
       return callee.object.type === 'Identifier' && bindingOf(callee.object)?.module ? keyOf(callee) : undefined;
     };
     const report = (node, messageId, data) => context.report({ node, messageId, data });
+    // The child_process module itself: the require call, or a name bound to it.
+    const isModule = (node) => isRequireOfChildProcess(node) || (node?.type === 'Identifier' && Boolean(bindingOf(node)?.module));
+    const reportSink = (node, name) => (SINKS.has(name) ? report(node, sinkMessage(name), { name }) : undefined);
+    const reportPattern = (pattern) => pattern.properties
+      .filter((p) => p.type === 'Property' && !p.computed)
+      .forEach((p) => reportSink(p, keyName(p.key)));
     // A file with a shebang is an executable run as its own process, not a module the backend loads.
     const ownProcess = context.sourceCode.text.startsWith('#!');
 
     return {
+      MemberExpression(node) {
+        if (isModule(node.object)) reportSink(node, keyOf(node));
+      },
+      VariableDeclarator(node) {
+        if (node.id.type === 'ObjectPattern' && isModule(node.init)) reportPattern(node.id);
+      },
+      ImportDeclaration(node) {
+        if (!CHILD_PROCESS.has(node.source.value)) return;
+        node.specifiers.filter((s) => s.type === 'ImportSpecifier').forEach((s) => reportSink(s, keyName(s.imported)));
+      },
       CallExpression(node) {
         const name = childProcessFunction(node.callee);
-        if (SYNC.has(name)) return report(node, 'G2.js.sync-exec', { name });
-        if (name === 'exec' || (SHELL_OPTION.has(name) && hasShellOption(node.arguments))) return report(node, 'G2.js.shell', { name });
+        if (SHELL_OPTION.has(name) && hasShellOption(node.arguments)) return report(node, 'G2.js.shell', { name });
         if (!ownProcess && isMember(node.callee, 'process', new Set(['exit', 'abort']))) return report(node, 'G2.js.process-exit', { name: keyOf(node.callee) });
         const event = node.arguments[0]?.value;
         if (!ownProcess && isMember(node.callee, 'process', LISTEN) && GLOBAL_EVENTS.has(event)) {
@@ -84,6 +102,7 @@ export const rule = {
         return undefined;
       },
       AssignmentExpression(node) {
+        if (node.left.type === 'ObjectPattern' && isModule(node.right)) reportPattern(node.left);
         const target = node.left;
         if (target.type === 'MemberExpression' && target.object.type === 'MemberExpression' && ROUTER.has(keyOf(target.object))) {
           report(node, 'G2.js.command-router-override', { name: keyOf(target) });

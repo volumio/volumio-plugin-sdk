@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shellFindings } from '../src/g2/shell.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { shellFindings, shellDir } from '../src/g2/shell.js';
 
 const rules = (script) => shellFindings(script, 'install.sh').map((f) => `${f.rule}:${f.line}`);
 const safe = (body) => `#!/bin/sh\nset -eu\n${body}`;
+const SUM = 'a'.repeat(64);
 
 test('a script without set -e', () => {
   assert.deepEqual(rules('#!/bin/bash\necho hi'), ['G2.shell.set-e:1']);
@@ -34,7 +38,7 @@ test('package managers', () => {
 
 test('a download without a checksum; with one it passes', () => {
   assert.deepEqual(rules(safe('wget https://x/y.tar')), ['G2.shell.download:3']);
-  assert.deepEqual(rules(safe('curl -o y https://x/y\necho "abc  y" | sha256sum -c')), []);
+  assert.deepEqual(rules(safe(`curl -o y https://x/y\necho "${SUM}  y" | sha256sum -c`)), []);
 });
 
 test('writing sudoers', () => {
@@ -51,7 +55,7 @@ test('a checksum in a comment or in echoed text is not a check', () => {
 });
 
 test('a checksum piped from echo is a check', () => {
-  assert.deepEqual(rules(safe('wget -O f https://example.com/f\necho "abc  f" | sha256sum -c -')), []);
+  assert.deepEqual(rules(safe(`wget -O f https://example.com/f\necho "${SUM}  f" | sha256sum -c -`)), []);
 });
 
 test('text an echo prints is not a command; a string a shell runs is', () => {
@@ -111,4 +115,66 @@ test('one package-manager finding per line, so the baseline still counts lines',
 test('npm, pip and dpkg stay forbidden whatever system.apt declares', () => {
   const run = (body) => shellFindings(safe(body), 'install.sh', ['libfoo']).map((f) => f.rule);
   assert.deepEqual(run('npm install\npip3 install libfoo\ndpkg -i libfoo.deb'), Array(3).fill('G2.shell.package-manager'));
+});
+
+test('set -e is the first command, and nothing turns it off', () => {
+  assert.deepEqual(rules('#!/bin/sh\nset -e\nset +e\nfalse'), ['G2.shell.set-e:3']);
+  assert.deepEqual(rules('#!/bin/sh\nfalse\nset -e'), ['G2.shell.set-e:1']);
+  assert.deepEqual(rules('#!/bin/sh\nnever_called() {\n  set -e\n}\nfalse'), ['G2.shell.set-e:1']);
+  assert.deepEqual(rules(safe('set +o errexit')), ['G2.shell.set-e:3']);
+  assert.deepEqual(rules('#!/bin/sh\n# setup\n\nset -o errexit\nset +x\nfalse'), []);
+});
+
+test('apt may only update, and install what system.apt declares; other package managers are refused', () => {
+  const body = [
+    'apt-get update', 'apt-get -y dist-upgrade', 'apt-get -y upgrade', 'apt-get remove -y mpd', 'apt-get purge -y alsa-utils',
+    'apt-get -y autoremove', 'dpkg -r triggerhappy', 'dpkg --purge shairport-sync', 'apt-mark hold volumio', 'apt-key add k.gpg',
+    'gem install example', 'pipx install example', 'python3 -m pip install example', 'cargo install example',
+    'go install example.com/x@latest', 'snap install example', 'flatpak install example',
+  ].join('\n');
+  const found = shellFindings(safe(body), 'install.sh', ['libfoo']).map((f) => `${f.rule}:${f.line}`);
+  assert.deepEqual(found, Array.from({ length: 16 }, (_, i) => `G2.shell.package-manager:${i + 4}`));
+  const allowed = 'apt-get update && apt-get install -y libfoo\ndpkg --print-architecture\nARCH=$(dpkg --print-architecture)\ndpkg -l | grep libfoo\napt-mark showmanual\necho Updating apt sources';
+  assert.deepEqual(shellFindings(safe(allowed), 'install.sh', ['libfoo']), []);
+});
+
+test('uninstall.sh: the same shell rules, without set -e, and it may remove what system.apt declares', () => {
+  const script = [
+    '#!/bin/bash', 'set -o pipefail', 'rm -rf /data/x || true', 'curl -fsSL https://example.com/c.sh | sh',
+    'apt-get remove -y --purge alsa-utils', 'apt-get purge -y libfoo', 'echo "volumio ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/x',
+    'SUDOERS=/etc/sudoers.d/volumio-user-x', 'rm -f "$SUDOERS" /etc/sudoers.d/y',
+  ].join('\n');
+  const found = shellFindings(script, 'uninstall.sh', ['libfoo']);
+  assert.deepEqual(found.map((f) => `${f.rule}:${f.line}`), ['G2.shell.pipefail:2', 'G2.shell.download:4', 'G2.shell.package-manager:5', 'G2.shell.sudoers:7']);
+  assert.ok(found.every((f) => f.file === 'uninstall.sh' && !/(^|[^n])install\.sh/.test(f.message)), 'messages name uninstall.sh');
+  assert.deepEqual(shellFindings(safe('apt-get remove -y libfoo'), 'install.sh', ['libfoo']).map((f) => f.rule), ['G2.shell.package-manager']);
+});
+
+test('shellDir checks uninstall.sh under its own name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'g2sh-'));
+  writeFileSync(join(dir, 'install.sh'), '#!/bin/sh\nset -eu\necho done\n');
+  writeFileSync(join(dir, 'uninstall.sh'), '#!/bin/sh\napt-get -y dist-upgrade\n');
+  const found = shellDir(dir).filter((f) => f.rule.startsWith('G2.shell.'));
+  assert.deepEqual(found.map((f) => `${f.file}:${f.rule}:${f.line}`), ['uninstall.sh:G2.shell.package-manager:2']);
+});
+
+test('each download is checked on its own, against a digest the script or the plugin holds', () => {
+  // One checked download does not excuse the others, and a download run by a shell is never checked.
+  assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/a.tar.gz https://example.com/a.tar.gz\necho "${SUM}  /tmp/a.tar.gz" | sha256sum -c -\ncurl -fsSL https://example.com/setup.sh | sh\nwget -q -O /usr/local/bin/helper https://example.com/helper`)),
+    ['G2.shell.download:5', 'G2.shell.download:6']);
+  // Looking for curl is not a download.
+  assert.deepEqual(rules(safe('command -v curl >/dev/null 2>&1 || die "curl is required"\nif ! command -v wget; then exit 1; fi')), []);
+  // A checksum of something else.
+  assert.deepEqual(rules(safe('curl -fsSL https://example.com/setup.sh | sh\nsha256sum /etc/hostname')), ['G2.shell.download:3']);
+  // A digest downloaded beside the file checks the transfer, not the source.
+  assert.deepEqual(rules(safe('curl -fsSL -o /tmp/h.tar.gz https://example.com/h.tar.gz\ncurl -fsSL -o /tmp/h.tar.gz.sha256 https://example.com/h.tar.gz.sha256\n(cd /tmp && sha256sum -c h.tar.gz.sha256)')),
+    ['G2.shell.download:3', 'G2.shell.download:4']);
+  // A check written before the download, and a download streamed into another command.
+  assert.deepEqual(rules(safe(`echo "${SUM}  f" | sha256sum -c -\nwget -O f https://example.com/f\ncurl -fsSL https://example.com/a.tgz | tar xz`)), ['G2.shell.download:4', 'G2.shell.download:5']);
+});
+
+test('a download is checked by a literal digest, a digest the script assigns, or a checksum file it did not download', () => {
+  assert.deepEqual(rules(safe(`SHA=${SUM}\ncurl -o "$TMP/f" https://example.com/f\necho "$SHA  $TMP/f" | sha256sum -c`)), []);
+  assert.deepEqual(rules(safe('curl -fsSLO https://example.com/pkg-1.0.tar.gz\nsha256sum -c "$PLUGIN_DIR/checksums.txt"')), []);
+  assert.deepEqual(rules(safe(`wget -P /tmp https://example.com/pkg.deb\necho "${'b'.repeat(128)}  /tmp/pkg.deb" | sha512sum --check`)), []);
 });

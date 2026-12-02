@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { Linter } from 'eslint';
 import { rule } from './rule.js';
+import { NOT_SHIPPED } from '../ships.js';
 
 const FIXES = {
   'G2.js.sync-exec': 'Use execFile or spawn and wait on the result asynchronously',
@@ -14,8 +15,6 @@ const FIXES = {
 };
 
 const JS = new Set(['.js', '.cjs', '.mjs']);
-const SKIP_DIRS = new Set(['node_modules', '.git', 'test', 'tests', '__tests__']);
-const SKIP_FILES = /\.(test|spec|min)\.[cm]?js$/;
 
 const linter = new Linter();
 // noInlineConfig: a comment in the plugin must not switch a gate rule off.
@@ -50,14 +49,16 @@ export function lintSource(code, file) {
   });
 }
 
+// The files package ships, without dependencies: npm audit and the licence check read those.
 const sourceFiles = (root, rel = '') =>
   readdirSync(join(root, rel), { withFileTypes: true }).flatMap((entry) => {
     const path = rel ? `${rel}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return SKIP_DIRS.has(entry.name) ? [] : sourceFiles(root, path);
-    return JS.has(extname(entry.name)) && !SKIP_FILES.test(entry.name) ? [path] : [];
+    if (entry.name === 'node_modules' || (!rel && NOT_SHIPPED.has(entry.name))) return [];
+    if (entry.isDirectory()) return sourceFiles(root, path);
+    return JS.has(extname(entry.name)) ? [path] : [];
   });
 
-/** G2 JavaScript checks on every source file of a plugin, tests and node_modules excluded. */
+/** G2 JavaScript checks on every JavaScript file of a plugin that ships, dependencies excluded. */
 export function lintDir(dir) {
   return sourceFiles(dir).flatMap((file) => lintSource(readFileSync(join(dir, file), 'utf8'), file));
 }
