@@ -16,12 +16,12 @@ export const LIMITS = { start: 30, stop: 10 };
  */
 
 /**
+ * Every finding is an error, whatever file the plugin's manifest comes from.
  * @param {Faults} faults   the sandbox run of the plugin
- * @param {{ source?: 'v1' | 'v2', baseline?: Faults }} [options]  baseline: the same run of the hello example
+ * @param {{ baseline?: Faults }} [options]  baseline: the same run of the hello example
  */
-export function g5(faults, { source = 'v2', baseline } = {}) {
-  const severity = source === 'v1' ? 'warning' : 'error';
-  const finding = (rule, message, fix) => ({ rule, severity, message, fix });
+export function g5(faults, { baseline } = {}) {
+  const finding = (rule, message, fix) => ({ rule, severity: 'error', message, fix });
   const leftovers = faults.leftovers.filter((p) => !(baseline?.leftovers ?? []).includes(p));
   const stop = faults.stopSeconds;
   return [

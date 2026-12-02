@@ -58,13 +58,14 @@ const unitsOf = (paths) =>
   [...new Set(paths.filter((p) => underAny(p, UNIT_DIRS)).flatMap((p) => p.split('/').map((s) => s.match(UNIT)?.[1]).filter(Boolean)))];
 
 /**
- * @param {Record<string, any>} manifest  v2 manifest, or the v1 shim's
+ * Every finding is an error, whatever file the plugin's manifest comes from: a plugin with only a
+ * package.json declares nothing, so what it does outside its folder fails until it declares it.
+ * @param {Record<string, any>} manifest  the plugin's manifest, as check.js loads it
  * @param {Observation} run               the sandbox with the plugin installed and started
- * @param {{ source?: 'v1' | 'v2', baseline?: Observation }} [options]  baseline: the same sandbox without the plugin
+ * @param {{ baseline?: Observation }} [options]  baseline: the same sandbox without the plugin
  */
-export function g4(manifest, run, { source = 'v2', baseline } = {}) {
-  const severity = source === 'v1' ? 'warning' : 'error';
-  const finding = (rule, message, fix, path) => ({ rule, severity, message, fix, ...(path && { path }) });
+export function g4(manifest, run, { baseline } = {}) {
+  const finding = (rule, message, fix, path) => ({ rule, severity: 'error', message, fix, ...(path && { path }) });
   const declared = { network: [], ...manifest, system: { apt: [], services: [], writes: [], ...manifest.system } };
   const own = [`/data/plugins/${manifest.type}/${manifest.id}`, `/data/configuration/${manifest.type}/${manifest.id}`];
 

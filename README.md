@@ -112,12 +112,12 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 
 ## G4 and G5: sandbox
 
-G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then stops the plugin and starts it again with the network cut. Errors for v2 plugins, warnings for v1:
+G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then stops the plugin and starts it again with the network cut. Every finding is an error, whatever file the manifest comes from: a plugin with only a `package.json` declares nothing, so it has to move to `volumio-plugin.json` and declare what it does. The exception is `G4.start`, a warning:
 
 | Rule | Checks |
 | --- | --- |
 | `G4.install` | `install.sh` exists and Volumio installs the package |
-| `G4.start` | The plugin starts within 35 seconds |
+| `G4.start` | The plugin starts within 35 seconds. A warning: the sandbox has no audio, GPIO or display hardware, and G7 decides on real devices |
 | `G4.apt` | Every package installed is in `system.apt` |
 | `G4.service` | Every systemd unit added or changed is in `system.services` |
 | `G4.write` | Every path written outside the plugin's own folders is in `system.writes` or belongs to a declared package |

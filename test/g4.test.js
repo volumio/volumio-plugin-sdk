@@ -28,7 +28,7 @@ test('a plugin that does only what it declares passes', () => {
   assert.deepEqual(g4(manifest, run), []);
 });
 
-test('undeclared packages, units, writes and hosts are errors on v2', () => {
+test('undeclared packages, units, writes and hosts are errors', () => {
   const run = {
     changes: parseDiff('C /opt\nA /opt/hello\nA /opt/hello/a\nA /opt/hello/b\nC /etc\nC /etc/sudoers.d\nA /etc/sudoers.d/hello\n' +
       'C /etc/systemd/system\nA /etc/systemd/system/mpd.service.d\nA /etc/systemd/system/mpd.service.d/override.conf\nD /boot/config.txt'),
@@ -47,11 +47,11 @@ test('undeclared packages, units, writes and hosts are errors on v2', () => {
   assert.ok(findings.every((f) => f.severity === 'error' && f.fix));
 });
 
-test('v1 plugins get warnings, and an empty v1 manifest declares nothing', () => {
+test('a manifest that declares nothing makes everything outside the plugin folder an error', () => {
   const run = { ...empty, changes: parseDiff('C /etc\nA /etc/hello'), packages: ['jq'] };
-  const findings = g4({ id: 'hello', type: 'user_interface' }, run, { source: 'v1' });
+  const findings = g4({ id: 'hello', type: 'user_interface' }, run);
   assert.deepEqual(rules(findings), ['G4.apt installs the package jq', 'G4.write /etc/hello']);
-  assert.ok(findings.every((f) => f.severity === 'warning'));
+  assert.ok(findings.every((f) => f.severity === 'error'));
 });
 
 test('what the sandbox does without the plugin is not the plugin', () => {

@@ -255,14 +255,13 @@ export async function sandbox(zip, { arch = ARCH, image, baseline, timeouts = TI
   const plugin = { id: manifest.id, type: manifest.type };
   const { observation, faults, installError, started, log } = await observe(zip, plugin, { arch, image, timeouts });
 
-  const severity = source === 'v1' ? 'warning' : 'error';
   const tail = (text) => lines(text).slice(-LOG_LINES).join('\n');
   const findings = [
     ...(installError ? [{ rule: 'G4.install', severity: 'error', message: `Volumio could not install it\n${tail(installError)}`, fix: 'Run install.sh on a device and read its output' }] : []),
     // A warning whatever the source: the sandbox has no audio, GPIO or display hardware, and G7 decides on real devices.
     ...(!installError && !started ? [{ rule: 'G4.start', severity: 'warning', message: `it did not start in the sandbox within ${timeouts.start / 1000} s\n${tail(pluginLog(log, plugin.id).text)}`, fix: 'If it needs hardware the sandbox lacks, nothing to do; otherwise run volumio-plugin deploy on a device and read the log' }] : []),
-    ...g4(manifest, observation, { source, baseline }),
-    ...(faults ? g5(faults, { source, baseline: baseline?.faults }) : []),
+    ...g4(manifest, observation, { baseline }),
+    ...(faults ? g5(faults, { baseline: baseline?.faults }) : []),
   ];
   return { id: manifest.id, source, findings, observation, faults, started, log };
 }
