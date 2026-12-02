@@ -2,7 +2,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
@@ -181,7 +181,8 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
     rmSync(pkgFile, { force: true });
     writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
-  const gates = check(stage, { built: true, functions, baseline });
+  // The baselines belong to the source folder, not to the temporary stage.
+  const gates = check(stage, { built: true, functions, baseline, folder: basename(resolve(src)) });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];

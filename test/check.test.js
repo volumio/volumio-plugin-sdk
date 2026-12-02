@@ -108,9 +108,9 @@ test('a G1 error a published plugin had in the baseline is a warning for that pl
   const pkg = { ...legacyPackage, volumio_info: { ...legacyPackage.volumio_info, changelog: ['1.0.0'] } };
   const files = { LICENSE: 'MIT', 'i18n/strings_en.json': '{}', 'package.json': pkg };
   const g1Baseline = { radio_paradise: ['G1.file.readme', 'G1.schema|/changelog'] };
-  assert.deepEqual(rules(check(plugin(files), { ...opts, g1Baseline })), ['warning G1.schema', 'warning G1.file.readme', 'todo G1.manifest-fields']);
+  assert.deepEqual(rules(check(plugin(files), { ...opts, g1Baseline, folder: 'radio_paradise' })), ['warning G1.schema', 'warning G1.file.readme', 'todo G1.manifest-fields']);
   const other = plugin({ ...files, 'package.json': { ...pkg, name: 'other_plugin' } });
-  assert.deepEqual(rules(check(other, { ...opts, g1Baseline })), ['error G1.schema', 'error G1.file.readme', 'todo G1.manifest-fields']);
+  assert.deepEqual(rules(check(other, { ...opts, g1Baseline, folder: 'other_plugin' })), ['error G1.schema', 'error G1.file.readme', 'todo G1.manifest-fields']);
 });
 
 test('a plugin whose id is an Object property name has no G1 baseline', () => {
@@ -120,7 +120,7 @@ test('a plugin whose id is an Object property name has no G1 baseline', () => {
 
 test('a plugin published with a hyphen in its id keeps it, with a warning', () => {
   const dir = plugin({ ...required, 'package.json': { ...legacyPackage, name: 'gpio-buttons' } });
-  const schemaFindings = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');
+  const schemaFindings = check(dir, { ...opts, folder: 'gpio-buttons' }).findings.filter((f) => f.rule === 'G1.schema');
   assert.deepEqual(schemaFindings.map((f) => `${f.severity} ${f.path}`), ['warning /id']);
 });
 
@@ -148,7 +148,7 @@ test('G2 runs with G1: a plugin with console.log fails', () => {
 test('G2 on a published plugin in its baseline: one warning per known rule and file', () => {
   const dir = plugin({ ...required, 'package.json': legacyPackage, 'index.js': "console.log('x');\nconsole.log('y');" });
   const baseline = { radio_paradise: { 'G2.js.console-log|index.js': 2 } };
-  assert.deepEqual(rules(check(dir, { ...opts, baseline })), ['warning G2.js.console-log', 'todo G1.manifest-fields']);
+  assert.deepEqual(rules(check(dir, { ...opts, baseline, folder: 'radio_paradise' })), ['warning G2.js.console-log', 'todo G1.manifest-fields']);
 });
 
 test('a built package without volumio-plugin.json, with main in a build folder, only gets a warning', () => {
@@ -181,4 +181,32 @@ test('a licence file under any standard name: COPYING, LICENSE-MIT, UNLICENSE, a
 test('G2 has no grace without a baseline: a plugin without volumio-plugin.json that is not published fails', () => {
   const dir = plugin({ ...required, 'package.json': legacyPackage, 'index.js': "console.log('x');" });
   assert.deepEqual(rules(check(dir, { ...opts, baseline: {} })), ['error G2.js.console-log', 'todo G1.manifest-fields']);
+});
+
+test("the baselines belong to the published plugin's folder: a new plugin that takes its id gets errors", () => {
+  const files = { 'package.json': legacyPackage, 'index.js': "console.log('x');" };
+  const baseline = { radio_paradise: { 'G2.js.console-log|index.js': 1 } };
+  const g1Baseline = { radio_paradise: ['G1.file.readme'] };
+  const options = { ...opts, baseline, g1Baseline };
+  assert.deepEqual(rules(check(plugin(files), { ...options, folder: 'radio_paradise' })), ['warning G1.file.readme', 'warning G1.file.license', 'warning G2.js.console-log', 'todo G1.manifest-fields']);
+  assert.deepEqual(rules(check(plugin(files), { ...options, folder: 'radio_paradise_2' })), ['error G1.file.readme', 'warning G1.file.license', 'error G2.js.console-log', 'todo G1.manifest-fields']);
+});
+
+test('by default the folder is the name of the plugin directory', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'vp-'));
+  const dir = join(parent, 'radio_paradise');
+  mkdirSync(dir);
+  for (const [name, content] of Object.entries({ ...required, 'package.json': JSON.stringify(legacyPackage), 'index.js': "console.log('x');" })) {
+    mkdirSync(join(dir, name, '..'), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  }
+  const baseline = { radio_paradise: { 'G2.js.console-log|index.js': 1 } };
+  assert.deepEqual(rules(check(dir, { ...opts, baseline })), ['warning G2.js.console-log', 'todo G1.manifest-fields']);
+});
+
+test('a published plugin whose folder is not named after its id keeps its baseline in that folder only', () => {
+  const files = { ...required, 'package.json': { ...legacyPackage, name: 'fusiondsp' }, 'index.js': "console.log('x');" };
+  const baseline = { fusiondsp: { 'G2.js.console-log|index.js': 1 } };
+  assert.deepEqual(rules(check(plugin(files), { ...opts, baseline, folder: 'fusion' })), ['warning G2.js.console-log', 'todo G1.manifest-fields']);
+  assert.deepEqual(rules(check(plugin(files), { ...opts, baseline, folder: 'fusiondsp' })), ['error G2.js.console-log', 'todo G1.manifest-fields']);
 });

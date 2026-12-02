@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import semver from 'semver';
 import { validateManifest } from './manifest.js';
 import { fromPackageJson } from './packageJson.js';
@@ -8,6 +8,8 @@ import { severityFor } from './severity.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
 export const G1_BASELINE = JSON.parse(readFileSync(new URL('../registry/g1-baseline.json', import.meta.url), 'utf8'));
+// The folder of volumio-plugins-sources-bookworm each published plugin lives in, where it is not named after its id.
+export const BASELINE_FOLDERS = JSON.parse(readFileSync(new URL('../registry/baseline-folders.json', import.meta.url), 'utf8'));
 
 /** @typedef {{ rule: string, severity: 'error' | 'warning' | 'todo', message: string, fix?: string, path?: string }} Finding */
 
@@ -99,22 +101,26 @@ const applyG1Baseline = (findings, known = []) =>
 /**
  * Gate G1 on one plugin folder.
  * @param {string} dir
- * @param {{ functions?: string[], built?: boolean, baseline?: Record<string, Record<string, number>>, g1Baseline?: Record<string, string[]> }} [options]
- *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id; g1Baseline: G1 known errors per plugin id
+ * @param {{ functions?: string[], built?: boolean, baseline?: Record<string, Record<string, number>>, g1Baseline?: Record<string, string[]>, folder?: string }} [options]
+ *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id; g1Baseline: G1 known errors per plugin id;
+ *   folder: the plugin's folder (default: the name of dir). The baselines belong to the folder a plugin was published from:
+ *   a new plugin that takes a published id does not inherit them.
  * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], dropped?: string[] }}
  */
-export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE, g1Baseline = G1_BASELINE } = {}) {
+export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE, g1Baseline = G1_BASELINE, folder = basename(resolve(dir)) } = {}) {
   const loaded = load(dir);
   if (loaded.failure) return { dir, findings: [loaded.failure] };
   const { id } = loaded.manifest;
+  const published = typeof id === 'string' && folder === (Object.hasOwn(BASELINE_FOLDERS, id) ? BASELINE_FOLDERS[id] : id);
+  const known = (table) => (published && Object.hasOwn(table, id) ? table[id] : undefined);
   const findings = [
     ...applyG1Baseline([
       ...schemaFindings(loaded.manifest, loaded.todo, loaded.source),
       ...ruleFindings(loaded, functions),
       ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
       ...fileFindings(dir, loaded),
-    ], typeof id === 'string' && Object.hasOwn(g1Baseline, id) ? g1Baseline[id] : undefined),
-    ...g2(dir, { id: loaded.manifest.id, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
+    ], known(g1Baseline)),
+    ...g2(dir, { id: published ? id : undefined, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
     ...(loaded.todo.length
       ? [{ rule: 'G1.manifest-fields', severity: 'todo', message: `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}` }]
       : []),
