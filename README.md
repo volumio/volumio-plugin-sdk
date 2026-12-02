@@ -59,16 +59,16 @@ A plugin already on the device is updated, keeping its settings. Then the device
 
 ## G2: static checks
 
-`check` also runs G2 on every JavaScript file (tests and `node_modules` excluded) and on `install.sh`.
+`check` also runs G2 on every JavaScript file the package ships (`node_modules` excluded: `G2.audit` and `G2.licence` read the dependencies) and on `install.sh` and `uninstall.sh`.
 
 | Rule | Checks |
 | --- | --- |
-| `G2.js.sync-exec` | No `execSync`, `execFileSync`, `spawnSync` |
-| `G2.js.shell` | No `exec`, no `shell: true`: commands only as an argument list |
+| `G2.js.sync-exec` | No `execSync`, `execFileSync`, `spawnSync`: taking one from `child_process` is the finding, whatever name it then goes by (`util.promisify`, an alias, a property) |
+| `G2.js.shell` | No `exec`, taken the same way, and no `shell: true`: commands only as an argument list |
 | `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in executables (shebang) |
 | `G2.js.command-router-override` | No replacing `commandRouter` methods |
 | `G2.js.console-log` | No `console.log` |
-| `G2.shell.*` | `set -e` in the script; no `pipefail`; no `\|\| true`; no package managers, except `apt-get install` of the packages `system.apt` declares, named one by one (no variables, no local `.deb`); no download without a `sha256sum` check; no sudoers. Volumio runs `install.sh` with `sh` (dash): the shebang is ignored, so a `-e` there does not count, and dash has no `pipefail` |
+| `G2.shell.*` | `install.sh` makes `set -eu` its first command and never `set +e`, and has no `\|\| true`; `uninstall.sh` may go on past what is already gone. No `pipefail`. The package tools only as `apt-get update` and `apt-get install` of the packages `system.apt` declares, named one by one (no variables, no local `.deb`), their `remove` and `purge` in `uninstall.sh`, and queries (`dpkg --print-architecture`, `dpkg -l`, `apt-mark show*`): no upgrade, no other removal, no `apt-key`, and no other package manager (npm, pip, gem, cargo, go, snap, flatpak). Each download is saved to a file that a later `sha256sum -c` (or `sha512sum -c`) checks, against a digest written in the script or a checksum file the script did not download; none is piped to a shell. No sudoers. Volumio runs both scripts with `sh` (dash): the shebang is ignored, so a `-e` there does not count, and dash has no `pipefail` |
 | `G2.shellcheck.SC*` | ShellCheck warnings and errors, checked as dash, when `shellcheck` is installed (CI always has it) |
 | `G2.secret` | No private key or service token (AWS, GitHub, Slack, Google API, Stripe) in the plugin's files; the finding names the kind, never the secret |
 | `G2.secret.*` | gitleaks' default rules on the lines the built-in patterns did not flag, when `gitleaks` is installed (CI always has it). The plugin's `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored |

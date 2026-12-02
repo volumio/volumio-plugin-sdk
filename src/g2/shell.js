@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-const SET_E = /^\s*set\s+(-[a-zA-Z]*e|-o\s+errexit)/m;
-const HAS_CHECKSUM = /\bsha(256|512)sum\b/;
+// errexit holds from the first command on, and nothing turns it off.
+const SET_E = /^set\s+(?:-\S+\s+)*(-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/;
+const UNSET_E = /\bset\s+(?:\S+\s+)*(\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/;
 // The ShellCheck of Debian Bookworm, as in the build container: the baseline is recorded with it.
 export const SHELLCHECK_VERSION = '0.9.0';
 
@@ -23,56 +24,79 @@ const codeOf = (line) => {
   return (code.match(PIECES) ?? []).map((piece) => (PRINTS.test(piece) ? piece.replace(QUOTED, "''") : piece)).join('');
 };
 
-// Volumio runs install.sh with sh, dash on Debian: the shebang is ignored.
+// Volumio runs install.sh and uninstall.sh with sh, dash on Debian: the shebang is ignored.
+// {file} is the script's name. installOnly: an uninstall goes on past what is already gone.
 const LINE_RULES = [
-  { rule: 'G2.shell.pipefail', test: /\bpipefail\b/, message: 'pipefail stops install.sh: Volumio runs it with sh (dash), which has no pipefail', fix: 'Use set -eu' },
-  { rule: 'G2.shell.or-true', test: /\|\|\s*(true|:)\s*($|[;&|)])/, message: '|| true hides a failure', fix: 'Let the command fail, or handle the failure explicitly' },
+  { rule: 'G2.shell.pipefail', test: /\bpipefail\b/, message: 'pipefail stops {file}: Volumio runs it with sh (dash), which has no pipefail', fix: 'Use set -eu' },
+  { rule: 'G2.shell.or-true', installOnly: true, test: /\|\|\s*(true|:)\s*($|[;&|)])/, message: '|| true hides a failure', fix: 'Let the command fail, or handle the failure explicitly' },
   {
     rule: 'G2.shell.package-manager',
-    test: /\bdpkg\s+(-i|--install)\b|\b(npm|yarn|pnpm)\s+(i|install|add|ci)\b|\bpip3?\s+install\b/,
-    message: 'install.sh runs a package manager',
+    test: /\b(npm|yarn|pnpm)\s+(i|install|add|ci)\b|\bpip[3x]?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b|\b(gem|cargo|snap|flatpak)\s+install\b|\bgo\s+(install|get)\b/,
+    message: '{file} runs a package manager',
     fix: 'Ship npm dependencies inside the package; install Debian packages with apt-get, declared in system.apt',
   },
   // On the raw line: a quoted sudoers path is still written.
-  { rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, message: 'install.sh writes sudoers rules', fix: 'Ask for the capability you need instead' },
+  { rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead' },
 ];
 
-// apt-get install is allowed for the packages the manifest declares in system.apt.
+// The system's package tools, allow-listed: install.sh may update APT and install the packages system.apt declares,
+// uninstall.sh may also remove them; both may query. Every other use changes what ships in Volumio.
 // ponytail: words split on spaces with quotes dropped, not a shell parser.
 const APT_COMMAND = /\b(?:apt-get|apt|aptitude)\s([^;&|)]*)/g;
-const APT_ON = /\b(?:apt-get|apt|aptitude)\b/;
+const APT_ON = /\b(?:apt-get|apt|aptitude|dpkg|apt-mark|apt-key)\b/;
+const APT_QUERY = new Set(['update', 'list', 'show', 'policy', 'search']);
+const APT_CHANGES = { install: 'installs', remove: 'removes', purge: 'purges' };
+const DPKG = /\bdpkg\s+([^\s;&|)`'"]+)/g;
+const DPKG_QUERY = /^(-l|--list|-s|--status|-L|--listfiles|-S|--search|-p|--print-avail|--print-architecture|--print-foreign-architectures|--compare-versions|--get-selections|--version)$/;
+const APT_MARK = /\bapt-mark\s+([^\s;&|)`'"]+)/g;
+const APT_KEY = /\bapt-key\b/;
+// What a print command runs: its command substitutions, not its text.
+const SUBSTITUTION = /\$\([^)]*\)|`[^`]*`/g;
 const APT_NAME = /^[a-z0-9][a-z0-9+.-]+$/;
 // Options that take the next word as their value, and redirections whose target may be the next word.
 const WITH_VALUE = /^(-[oct]|--(option|config-file|target-release|default-release)|\d*[<>]+&?)$/;
 const REDIRECT = /^\d*[<>]/;
 
-/** The operands of one apt command when its subcommand is install. */
-const installOperands = (args) => {
+/** The operands of one apt command: its subcommand, then what it acts on. */
+const aptOperands = (args) => {
   const words = args.trim().split(/\s+/).filter(Boolean);
   const operands = [];
   for (let i = 0; i < words.length; i++) {
     if (WITH_VALUE.test(words[i])) i++;
     else if (!words[i].startsWith('-') && !REDIRECT.test(words[i])) operands.push(words[i]);
   }
-  return operands[0] === 'install' ? operands.slice(1) : undefined;
+  return operands;
 };
 
-const aptFindings = (command, apt) => {
-  const installs = [...command.matchAll(APT_COMMAND)].map(([, args]) => installOperands(args)).filter(Boolean);
-  if (!installs.length) return [];
-  // An install that names nothing (apt-get install -f) installs what apt picks: '' never passes.
-  const operands = installs.flatMap((o) => (o.length ? o : ['']));
+/** One apt command that installs or removes packages: each must be named and declared in system.apt. */
+const changeFindings = (file, verb, operands, apt) => {
+  // A change that names nothing (apt-get install -f) acts on what apt picks: '' never passes.
+  const named = operands.length ? operands : [''];
   // An expansion can split into other packages: literal words only, their quotes dropped.
-  const literal = operands.map((o) => (/[$`]/.test(o) ? '' : o.replace(/["']/g, '')));
+  const literal = named.map((o) => (/[$`]/.test(o) ? '' : o.replace(/["']/g, '')));
   // A version, architecture or release after the name: pkg=1.2, pkg:arm64, pkg/bookworm-backports.
   const names = literal.map((o) => o.split(/[=:/]/)[0]);
   if (!names.every((n) => APT_NAME.test(n))) {
-    return [{ message: 'install.sh installs APT packages it does not name', fix: 'Name each package in the apt-get install line, as declared in system.apt' }];
+    return [{ message: `${file} ${verb} APT packages it does not name`, fix: 'Name each package in the apt-get line, as declared in system.apt' }];
   }
   const undeclared = [...new Set(names)].filter((n) => !apt.includes(n));
   return undeclared.length
-    ? [{ message: `install.sh installs ${undeclared.join(', ')}, not declared in system.apt`, fix: `Add ${undeclared.join(', ')} to system.apt in volumio-plugin.json` }]
+    ? [{ message: `${file} ${verb} ${undeclared.join(', ')}, not declared in system.apt`, fix: `Add ${undeclared.join(', ')} to system.apt in volumio-plugin.json` }]
     : [];
+};
+
+const aptFindings = (command, apt, file) => {
+  const changes = file === 'uninstall.sh' ? ['install', 'remove', 'purge'] : ['install'];
+  const allowed = file === 'uninstall.sh' ? 'apt-get update, and install, remove or purge of the packages in system.apt' : 'apt-get update, and apt-get install of the packages in system.apt';
+  const refused = (what) => ({ message: `${file} runs ${what}`, fix: `${file} may run only ${allowed}` });
+  const apts = [...command.matchAll(APT_COMMAND)].flatMap(([, args]) => {
+    const [sub, ...operands] = aptOperands(args);
+    if (APT_QUERY.has(sub)) return [];
+    return changes.includes(sub) ? changeFindings(file, APT_CHANGES[sub], operands, apt) : [refused(`apt-get ${sub ?? ''}`.trim())];
+  });
+  const dpkgs = [...command.matchAll(DPKG)].filter(([, option]) => !DPKG_QUERY.test(option)).map(([, option]) => refused(`dpkg ${option}`));
+  const marks = [...command.matchAll(APT_MARK)].filter(([, sub]) => !sub.startsWith('show')).map(([, sub]) => refused(`apt-mark ${sub}`));
+  return [...apts, ...dpkgs, ...marks, ...(APT_KEY.test(command) ? [refused('apt-key')] : [])];
 };
 // One finding per rule and line, messages joined: the baseline counts lines.
 const onePerRule = (found) => [...found.reduce((byRule, f) => {
@@ -86,28 +110,116 @@ const continued = (code, i) => {
   return text.replace(/\\\s*$/, '');
 };
 
-const DOWNLOAD = { rule: 'G2.shell.download', test: /\b(wget|curl)\b/, message: 'a download with no checksum check', fix: 'Verify the file with sha256sum -c before using it' };
+// Each download is checked on its own: the file it writes reaches sha256sum -c (or sha512sum -c) on a later line,
+// against a digest written in the script or a checksum file the script did not download.
+// ponytail: line heuristics; a download read before its check is not seen. Parse with shfmt if that matters.
+const DOWNLOADER = /\b(curl|wget)\b/;
+const TO_SHELL = /\|\s*(sudo\s+)?(ba|da|z)?sh\b|\b(?:(?:ba|da|z)?sh|eval|source|\.)\s+(?:-c\s+)?["']?(?:\$\(|<\(|`)\s*(?:sudo\s+)?(?:curl|wget)\b/;
+const VERIFY = /\bsha(256|512)sum\b[^;&|]*?\s(-c|--check)\b/;
+const DIGEST = /\b(?:[0-9a-f]{128}|[0-9a-f]{64})\b/i;
+const DIGEST_VAR = /^\s*(?:export\s+|readonly\s+|local\s+)?([A-Za-z_]\w*)=["']?(?:[0-9a-f]{128}|[0-9a-f]{64})["']?\s*$/i;
+const unquote = (word) => word.replace(/^["']+|["')]+$/g, '');
+const base = (path) => path.split('/').pop();
+
+/** The file one curl or wget command writes; undefined when it writes to stdout or cannot be told. */
+const outputOf = (piece) => {
+  const words = piece.trim().split(/\s+/).map(unquote);
+  const at = words.findIndex((w) => /(^|[/(])(curl|wget)$/.test(w));
+  if (at < 0) return undefined;
+  const tool = words[at].endsWith('wget') ? 'wget' : 'curl';
+  const args = words.slice(at + 1);
+  let out;
+  let dir = '';
+  let remote = tool === 'wget';
+  let url;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    const take = (rest) => (rest ? rest : args[++i]);
+    let m;
+    if ((m = /^1?>(.*)$/.exec(w))) out = take(m[1]);
+    else if (tool === 'curl' && (m = /^-[a-zA-Z]*o(.*)$/.exec(w) ?? /^--output(?:=(.*))?$/.exec(w))) out = take(m[1]);
+    else if (tool === 'curl' && (/^-[a-zA-Z]*O$/.test(w) || w === '--remote-name')) remote = true;
+    else if (tool === 'wget' && (m = /^-[a-zA-Z]*O(.*)$/.exec(w) ?? /^--output-document(?:=(.*))?$/.exec(w))) out = take(m[1]);
+    else if (tool === 'wget' && (m = /^-P(.*)$/.exec(w) ?? /^--directory-prefix(?:=(.*))?$/.exec(w))) dir = `${take(m[1])}/`;
+    else if (/^(https?|ftp):\/\//i.test(w)) url = w;
+  }
+  if (out) return out === '-' ? undefined : out;
+  const name = remote && url ? base(url.split(/[?#]/)[0]) : '';
+  return name ? `${dir}${name}` : undefined;
+};
+
+/** The checksum file a verification reads; undefined when it reads the sums from stdin. */
+const sumsFileOf = (piece) => {
+  const words = piece.trim().split(/\s+/);
+  const operand = words.slice(words.findIndex((w) => /sha(256|512)sum$/.test(w)) + 1).find((w) => w === '-' || !w.startsWith('-'));
+  return operand && operand !== '-' ? unquote(operand) : undefined;
+};
+
+const downloadFindings = (lines, code) => {
+  const raw = lines.map((line) => line.match(CODE)[0]);
+  const digestVars = raw.map((r) => r.match(DIGEST_VAR)?.[1]).filter(Boolean);
+  const hasDigest = (r) => DIGEST.test(r) || digestVars.some((v) => r.includes(`$${v}`) || r.includes(`\${${v}}`));
+  const downloads = code.flatMap((c, i) => {
+    if (!DOWNLOADER.test(c)) return [];
+    const command = continued(code, i);
+    if (TO_SHELL.test(command)) return [{ line: i + 1, shell: true }];
+    const pieces = command.match(PIECES) ?? [];
+    return pieces.flatMap((piece, k) => {
+      if (!DOWNLOADER.test(piece) || PRINTS.test(piece)) return [];
+      return [{ line: i + 1, out: pieces[k + 1]?.trim() === '|' ? undefined : outputOf(piece) }];
+    });
+  });
+  const outputs = downloads.map((d) => d.out).filter(Boolean);
+  const downloaded = (file) => outputs.some((o) => o === file || base(o) === base(file));
+  const checked = ({ line, out }) => out !== undefined && code.slice(line).some((c, j) => {
+    const piece = (c.match(PIECES) ?? []).find((p) => VERIFY.test(p));
+    if (!piece) return false;
+    const sums = sumsFileOf(piece);
+    if (sums) return !downloaded(sums);
+    const r = raw[line + j];
+    return (r.includes(out) || r.includes(base(out))) && hasDigest(r);
+  });
+  return downloads.filter((d) => !checked(d)).map((d) => ({
+    line: d.line,
+    message: d.shell ? 'a download run by a shell: nothing checks it before it runs'
+      : d.out === undefined ? 'a download that no checksum can check: piped, or written where the script cannot name it' : 'a download with no checksum check',
+    fix: 'Save it to a file, then check that file with sha256sum -c against a digest written in the script or shipped in the plugin',
+  }));
+};
+
+/** set -e is the first command, and no set +e follows. */
+const setEFindings = (code, file) => {
+  const first = code.find((c) => c.trim())?.trim() ?? '';
+  return [
+    ...(SET_E.test(first) ? [] : [{ line: 1, message: `${file} does not stop on the first error`, fix: `Make set -eu the first command. A -e on the shebang line does not count: Volumio runs ${file} with sh` }]),
+    ...code.flatMap((c, i) => (UNSET_E.test(c) ? [{ line: i + 1, message: `set +e lets ${file} go on after an error`, fix: 'Remove it; run a command that may fail as the condition of an if' }] : [])),
+  ];
+};
+
+// The commands a line runs: a print command's text is left out, its command substitutions kept.
+const commandsOf = (command) => (command.match(PIECES) ?? []).map((p) => (PRINTS.test(p) ? (p.match(SUBSTITUTION) ?? []).join(' ') : p)).join(' ');
 
 /**
- * G2 rules on the text of install.sh.
+ * G2 rules on the text of install.sh or uninstall.sh.
  * @param {string} script
- * @param {string} file
+ * @param {string} file install.sh or uninstall.sh
  * @param {string[]} [apt] the packages the manifest declares in system.apt
  */
 export function shellFindings(script, file, apt = []) {
   const lines = script.split('\n');
   const code = lines.map(codeOf);
-  const rules = code.some((c) => HAS_CHECKSUM.test(c)) ? LINE_RULES : [...LINE_RULES, DOWNLOAD];
-  const finding = (r, line) => ({ rule: r.rule, severity: 'error', file, line, message: r.message, fix: r.fix });
-  const missingSetE = !SET_E.test(script)
-    ? [{ rule: 'G2.shell.set-e', severity: 'error', file, line: 1, message: 'install.sh does not stop on the first error', fix: 'Add set -eu at the top. A -e on the shebang line does not count: Volumio runs install.sh with sh' }]
-    : [];
-  const perLine = lines.flatMap((text, i) => onePerRule([
-    ...rules.filter((r) => r.test.test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r, i + 1)),
-    // On the line apt-get is on, not on a line it continues from.
-    ...(APT_ON.test(code[i]) ? aptFindings(continued(code, i), apt) : []).map((f) => finding({ rule: 'G2.shell.package-manager', ...f }, i + 1)),
-  ]));
-  return [...missingSetE, ...perLine];
+  const install = file !== 'uninstall.sh';
+  const rules = LINE_RULES.filter((r) => install || !r.installOnly);
+  const finding = (rule, { line, message, fix }) => ({ rule, severity: 'error', file, line, message: message.replace('{file}', file), fix });
+  const byLine = (rule, found) => found.map((f) => finding(rule, f));
+  const perLine = lines.map((text, i) => [
+    ...rules.filter((r) => r.test.test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
+    // On the line the tool is on, not on a line it continues from.
+    ...(APT_ON.test(code[i]) ? byLine('G2.shell.package-manager', aptFindings(commandsOf(continued(code, i)), apt, file).map((f) => ({ ...f, line: i + 1 }))) : []),
+  ]);
+  for (const f of byLine('G2.shell.download', downloadFindings(lines, code))) perLine[f.line - 1].push(f);
+  const setE = install ? byLine('G2.shell.set-e', setEFindings(code, file)) : [];
+  return [...setE, ...perLine.flatMap(onePerRule)];
 }
 
 /** @returns {string | undefined} the installed ShellCheck version */
@@ -133,13 +245,13 @@ const shellcheck = (script, file) => {
 };
 
 /**
- * G2 shell checks on a plugin's install.sh, if it has one.
+ * G2 shell checks on a plugin's install.sh and uninstall.sh: Volumio runs both as root with sh.
  * @param {string} dir
  * @param {string[]} [apt] the packages the manifest declares in system.apt
  */
 export function shellDir(dir, apt) {
-  const path = join(dir, 'install.sh');
-  if (!existsSync(path)) return [];
-  const script = readFileSync(path, 'utf8');
-  return [...shellFindings(script, 'install.sh', apt), ...shellcheck(script, 'install.sh')];
+  return ['install.sh', 'uninstall.sh'].filter((file) => existsSync(join(dir, file))).flatMap((file) => {
+    const script = readFileSync(join(dir, file), 'utf8');
+    return [...shellFindings(script, file, apt), ...shellcheck(script, file)];
+  });
 }
