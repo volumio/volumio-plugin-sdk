@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import semver from 'semver';
 import { validateManifest } from './manifest.js';
-import { fromPackageJson } from './packageJson.js';
+import { fromPackageJson, GENERATED } from './packageJson.js';
 import { g2, BASELINE } from './g2/index.js';
 import { severityFor } from './severity.js';
 
@@ -76,9 +76,9 @@ const builtFindings = (dir, { pkg, source }) => {
 };
 
 // With volumio-plugin.json, package generates what Volumio reads from package.json, so the source must not set it.
-const GENERATED = ['name', 'version', 'volumio_info'];
+const at = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
 const generatedFindings = ({ source, pkg }) =>
-  source !== 'manifest' ? [] : GENERATED.filter((k) => pkg[k] !== undefined).map((k) =>
+  source !== 'manifest' ? [] : GENERATED.filter((k) => at(pkg, k) !== undefined).map((k) =>
     error('G1.package-json', `package.json sets ${k}, which is generated from volumio-plugin.json`, `Remove ${k} from package.json`));
 
 const fileFindings = (dir, { source }) => {
@@ -91,6 +91,12 @@ const fileFindings = (dir, { source }) => {
     !has(/^(licen[sc]e|copying|unlicense)([-.].*)?$|^licenses$/i) && report('G1.file.license', 'LICENSE is missing', 'Add a LICENSE file matching the license field'),
   ].filter(Boolean);
 };
+
+// Rules only check runs: package builds package.json from the manifest itself.
+export const SOURCE_ONLY = ['G1.package-json'];
+// Rules only package runs: they read the built package, after the build installed the dependencies.
+const PACKAGE_ONLY = ['G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch'];
+const BUILT_ONLY = ['G1.main', 'G1.file.i18n'];
 
 export const g1Key = (f) => (f.path ? `${f.rule}|${f.path}` : f.rule);
 
@@ -105,7 +111,8 @@ const applyG1Baseline = (findings, known = []) =>
  *   built: dir is the package CI built, not the source; baseline: G2 known violations per plugin id; g1Baseline: G1 known errors per plugin id;
  *   folder: the plugin's folder (default: the name of dir). The baselines belong to the folder a plugin was published from:
  *   a new plugin that takes a published id does not inherit them.
- * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], dropped?: string[] }}
+ * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], notRun?: string[], dropped?: string[] }}
+ *   notRun: the rules check does not run here and package does
  */
 export function check(dir, { functions = REGISTRY, built = false, baseline = BASELINE, g1Baseline = G1_BASELINE, folder = basename(resolve(dir)) } = {}) {
   const loaded = load(dir);
@@ -125,5 +132,6 @@ export function check(dir, { functions = REGISTRY, built = false, baseline = BAS
       ? [{ rule: 'G1.manifest-fields', severity: 'todo', message: `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}` }]
       : []),
   ];
-  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, ...(loaded.source === 'package.json' && { dropped: loaded.dropped }) };
+  const notRun = [...(built ? [] : BUILT_ONLY), ...PACKAGE_ONLY];
+  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, notRun, ...(loaded.source === 'package.json' && { dropped: loaded.dropped }) };
 }

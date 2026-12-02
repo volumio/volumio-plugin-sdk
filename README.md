@@ -27,7 +27,7 @@ The developer edits only `volumio-plugin.json`: `package` writes `name`, `versio
 npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built] [--json]
 ```
 
-`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, `check` says it did not run here (`package` says so on stderr). `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read through the v1 shim (`package.json` → `volumio_info`): the v2-only fields (`function`, `permissions`) show as `todo`, not as errors.
+`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, or is not the version the build pins, `check` says so (`package` on stderr; `--json` in `toolGaps`). `check` also names the rules only `package` runs, on the built package (`notRun` in `--json`): `G2.audit`, `G2.licence`, `G3.lockfile`, `G3.native-arch`, and `G1.main` and `G1.file.i18n` without `--built`. `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read from `package.json` (`volumio_info`): the fields only the manifest has (`function`, `permissions`) show as `todo`, not as errors.
 
 | Rule | Checks |
 | --- | --- |
@@ -35,7 +35,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
-| `G1.package-json` | The source `package.json` sets no `name`, `version` or `volumio_info`: `package` generates them from the manifest |
+| `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder; a warning for a plugin without `volumio-plugin.json`, which states the licence in `package.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |

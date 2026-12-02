@@ -4,9 +4,8 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rawG2 } from '../src/g2/index.js';
-import { SHELLCHECK_VERSION, shellcheckVersion } from '../src/g2/shell.js';
 import { countByKey } from '../src/g2/baseline.js';
-import { GITLEAKS_VERSION, gitleaksVersion } from '../src/g2/secrets.js';
+import { toolGaps } from '../src/tools.js';
 
 const root = process.argv[2];
 if (!root) {
@@ -14,10 +13,9 @@ if (!root) {
   process.exit(2);
 }
 // Without the pinned ShellCheck and gitleaks their counts would drop out of the baseline, and come back as new violations.
-const pinned = [['ShellCheck', SHELLCHECK_VERSION, shellcheckVersion()], ['gitleaks', GITLEAKS_VERSION, gitleaksVersion()]];
-for (const [tool, wanted, found] of pinned) {
-  if (found === wanted) continue;
-  process.stderr.write(`${tool} ${wanted} is required to record the baseline (found ${found ?? 'none'}): run it in the build container\n`);
+const gaps = toolGaps();
+if (gaps.length) {
+  process.stderr.write(`The pinned tools are required to record the baseline: ${gaps.join('; ')}. Run it in the build container\n`);
   process.exit(1);
 }
 

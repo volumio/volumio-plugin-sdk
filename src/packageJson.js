@@ -32,6 +32,9 @@ export function fromPackageJson(pkg) {
   };
 }
 
+// What toPackageJson writes over the plugin's own package.json: check stops a source that sets them.
+export const GENERATED = ['name', 'version', 'description', 'license', 'engines.volumio', 'volumio_info'];
+
 /**
  * The package.json Volumio reads today, from a manifest: the manifest is the single source,
  * so name, version, description, licence, engines.volumio and volumio_info are overwritten.

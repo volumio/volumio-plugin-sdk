@@ -101,8 +101,9 @@ test('the package.json Volumio reads comes from the manifest', () => {
 test('a source with volumio-plugin.json may not set what package generates', (t) => {
   const dir = tmp(t);
   initPlugin(dir, options);
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...json(dir, 'package.json'), name: 'x', version: '1.0.0', volumio_info: {} }));
-  assert.deepEqual(check(dir).findings.map((f) => f.message), ['name', 'version', 'volumio_info']
+  const pkg = json(dir, 'package.json');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, name: 'x', version: '1.0.0', description: 'x', license: 'MIT', engines: { ...pkg.engines, volumio: '>=4' }, volumio_info: {} }));
+  assert.deepEqual(check(dir).findings.map((f) => f.message), ['name', 'version', 'description', 'license', 'engines.volumio', 'volumio_info']
     .map((k) => `package.json sets ${k}, which is generated from volumio-plugin.json`));
   assert.deepEqual(check(dir, { built: true }).findings.filter((f) => f.rule === 'G1.package-json'), []);
 });
