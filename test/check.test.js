@@ -92,6 +92,12 @@ test('a v1 plugin is read through the shim; new v2 fields are todo, not errors',
   assert.deepEqual(result.dropped, ['os']);
 });
 
+test('miscellanea is not a plugin type', () => {
+  const dir = plugin({ ...required, 'volumio-plugin.json': { ...v2Manifest, type: 'miscellanea' }, 'package.json': { main: 'index.js' } });
+  const schemaErrors = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');
+  assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /type']);
+});
+
 test('a v1 name with a hyphen is a schema error on id', () => {
   const dir = plugin({ ...required, 'package.json': { ...v1Package, name: 'gpio-buttons2' } });
   const schemaErrors = check(dir, opts).findings.filter((f) => f.rule === 'G1.schema');

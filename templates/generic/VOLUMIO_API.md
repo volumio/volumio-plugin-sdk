@@ -71,6 +71,8 @@ Through `this.commandRouter`. Only these are covered by this contract:
 | `registerThirdPartyUI({ uiPrettyName, uiName, uiPath })` | A `user_interface` plugin offers its own web UI, a folder inside the plugin, for users to pick. Volumio skips it when `uiPath` does not exist |
 | `rebuildALSAConfiguration()` | A plugin with the `aampp` permission has Volumio rebuild the ALSA chain after it rewrites its snippet. A kew promise |
 | `sharedVars.registerCallback('alsa.outputdevice', callback)` | Calls `callback` each time the user picks another output device |
+| `volumioGetState()` | What the player plays now, returned at once (not a promise): `status` (`play`, `pause` or `stop`), `title`, `artist`, `album`, `albumart`, `uri`, `service`, `seek` in milliseconds, `duration` in seconds, `volume` |
+| `addCallback('volumioPushState', callback)` | Calls `callback` with the new state, as `volumioGetState()` returns it, each time it changes. A callback cannot be removed: register it once, in `onVolumioStart`, and ignore it while the plugin is stopped |
 
 Never assign to a `commandRouter` method, and never `require` Volumio's own code (`/volumio/app/...`). The one module a plugin takes from Volumio is `v-conf`, by that literal path.
 
