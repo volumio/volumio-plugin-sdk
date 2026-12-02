@@ -44,7 +44,7 @@ const ask = (socket, [emit, data], [event, accept, timeout]) => {
 };
 
 const listed = (list, { id, type }) => (list ?? []).find((p) => p.name === id && p.category === type);
-const installedPlugin = (socket, plugin) => ask(socket, ['getInstalledPlugins'], ['pushInstalledPlugins']).then((list) => listed(list, plugin));
+export const installedPlugin = (socket, plugin) => ask(socket, ['getInstalledPlugins'], ['pushInstalledPlugins']).then((list) => listed(list, plugin));
 const plain = (html = '') => html.replace(/<br\s*\/?>/g, '\n').trim();
 
 /** The address of this machine on the interface that reaches host. */

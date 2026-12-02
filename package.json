@@ -15,7 +15,8 @@
     "src",
     "schema",
     "registry",
-    "templates"
+    "templates",
+    "examples/hello"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

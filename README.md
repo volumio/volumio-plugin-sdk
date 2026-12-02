@@ -110,13 +110,29 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 | `G3.native-arch` | Every package with `.node` modules has one built for the target architecture, and its `build/` ones all are |
 | `G3.lockfile` | `package-lock.json` is committed; a warning for v1 plugins |
 
-## G4: sandbox image
+## G4: sandbox
 
-G4 installs and starts the plugin in a container built from a real Volumio release, then compares what it did with what the manifest declares. The image is the root filesystem of the pinned V4 x86 release (`VOLUMIO_VERSION` and its sha256 in the script), so for now G4 runs on amd64 only. Build it with Docker; it needs about 13 GB free on Docker's disk:
+G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. Errors for v2 plugins, warnings for v1:
+
+| Rule | Checks |
+| --- | --- |
+| `G4.install` | `install.sh` exists and Volumio installs the package |
+| `G4.start` | The plugin starts within 35 seconds |
+| `G4.apt` | Every package installed is in `system.apt` |
+| `G4.service` | Every systemd unit added or changed is in `system.services` |
+| `G4.write` | Every path written outside the plugin's own folders is in `system.writes` or belongs to a declared package |
+| `G4.network` | Every name looked up is in `network` |
+
+What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps and subtracts what that run changed and looked up.
+
+Build the image once with Docker; it needs about 13 GB free on Docker's disk. It is the root filesystem of the pinned V4 release of that architecture (`VOLUMIO_VERSION`, the URLs and their sha256 in the script), with the disk mounts taken out of `fstab` so systemd boots in a container:
 
 ```bash
-scripts/sandbox-image.sh [tag]   # default tag volumio-sandbox:<version>-amd64
+scripts/sandbox-image.sh <amd64|armhf>   # tag volumio-sandbox:<version>-<arch>
+volumio-plugin sandbox <zip> [--arch amd64|armhf] [--json]
 ```
+
+`--arch` defaults to the one this computer runs natively: armhf on 64-bit ARM Linux (GitHub's `ubuntu-24.04-arm` runners included), amd64 elsewhere. An Apple Silicon Mac runs neither natively: Docker emulates both, slowly, and systemd may not boot. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does.
 
 ## Releasing
 
