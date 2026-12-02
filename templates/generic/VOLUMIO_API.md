@@ -69,8 +69,30 @@ Through `this.commandRouter`. Only these are covered by this contract:
 | `servicePushState(state, id)` | A `music_service` that plays by itself tells Volumio what it plays |
 | `addDSPSignalPathElement({ id, sub_type: 'dsp_plugin', preset, quality: 'enhanced' })`, `removeDSPSignalPathElement({ id })` | A plugin that changes the sound, such as an equalizer, reports itself in the signal path from `onStart` and removes itself in `onStop`. A second add with the same `id` does not replace the first: remove, then add |
 | `registerThirdPartyUI({ uiPrettyName, uiName, uiPath })` | A `user_interface` plugin offers its own web UI, a folder inside the plugin, for users to pick. Volumio skips it when `uiPath` does not exist |
+| `rebuildALSAConfiguration()` | A plugin with the `aampp` permission has Volumio rebuild the ALSA chain after it rewrites its snippet. A kew promise |
+| `sharedVars.registerCallback('alsa.outputdevice', callback)` | Calls `callback` each time the user picks another output device |
 
 Never assign to a `commandRouter` method, and never `require` Volumio's own files.
+
+## Audio: AAMPP
+
+A plugin that processes the audio, such as an equalizer, a DSP or a meter, adds a piece of ALSA configuration to Volumio's audio chain. Volumio builds `/etc/asound.conf` from these pieces: a plugin never writes that file.
+
+- Declare `aampp` in `permissions`. The build then sets `has_alsa_contribution` in the `package.json` that ships; without it Volumio leaves the plugin's snippets out of the chain.
+- A snippet is a file named `<in>.<out>.conf`. It defines `pcm.<in>` and sends the audio on to `"<out>"`; Volumio links the snippets by these names. Name both after the plugin, as `<id>_in` and `<id>_out`: a name another plugin also uses breaks the chain.
+
+  ```
+  pcm.<id>_in {
+      type copy
+      slave.pcm "<id>_out"
+  }
+  ```
+
+- Take linear samples in and give linear samples out, at any rate, format and channel count: put a `plug` in front of a step that needs one in particular.
+- An optional number orders the plugin in the chain: `<in>.<out>.<priority>.conf`. A higher number sits closer to the source, a lower one closer to the hardware; the default is 0.
+- A snippet that never changes ships in the plugin's `asound/` folder.
+- A snippet built from the settings is written to the folder `this.commandRouter.pluginManager.getConfigurationFile(this.context, 'asound')`, in `onVolumioStart` and again when a setting changes; then call `rebuildALSAConfiguration()`. When it depends on the output device, rewrite it from a `sharedVars.registerCallback('alsa.outputdevice', ...)` callback registered in `onVolumioStart`.
+- Volumio rebuilds the chain when the plugin is enabled or disabled.
 
 ## music_service
 
