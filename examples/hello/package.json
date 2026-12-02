@@ -8,7 +8,7 @@
   "volumio_info": {
     "prettyName": "Hello Volumio",
     "icon": "fa-music",
-    "plugin_type": "miscellanea",
+    "plugin_type": "system_controller",
     "os": ["bookworm"],
     "architectures": ["armhf", "amd64"],
     "details": "Says hello in the log when it starts",

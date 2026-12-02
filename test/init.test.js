@@ -18,7 +18,7 @@ const tmp = (t) => {
 const json = (dir, file) => JSON.parse(readFileSync(join(dir, file), 'utf8'));
 
 // music_service has its own template over generic; the other types get generic.
-for (const [type, own] of [['music_service', true], ['miscellanea', false]]) {
+for (const [type, own] of [['music_service', true], ['system_controller', false]]) {
   test(`a new ${type} plugin passes every check with nothing to report`, (t) => {
     const dir = tmp(t);
     initPlugin(dir, { ...options, type });
@@ -108,7 +108,7 @@ test('a v2 source may not set what package generates', (t) => {
 });
 
 test("a new plugin takes only v-conf from Volumio, by its literal path, and ships no copy of it (GPL-3.0)", (t) => {
-  for (const type of ['music_service', 'miscellanea']) {
+  for (const type of ['music_service', 'system_controller']) {
     const dir = tmp(t);
     initPlugin(dir, { ...options, type });
     const paths = readFileSync(join(dir, 'index.js'), 'utf8').match(/['"`]\/volumio\/[^'"`]*['"`]/g);
