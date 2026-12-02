@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { severityFor } from '../severity.js';
 
 // errexit holds from the first command on, and nothing turns it off.
 const SET_E = /^set\s+(?:-\S+\s+)*(-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/;
@@ -234,7 +235,7 @@ export function shellFindings(script, file, apt = []) {
   const code = lines.map(codeOf);
   const install = file !== 'uninstall.sh';
   const rules = LINE_RULES.filter((r) => install || !r.installOnly);
-  const finding = (rule, { line, message, fix }) => ({ rule, severity: 'error', file, line, message: message.replace('{file}', file), fix });
+  const finding = (rule, { line, message, fix }) => ({ rule, severity: severityFor(rule), file, line, message: message.replace('{file}', file), fix });
   const byLine = (rule, found) => found.map((f) => finding(rule, f));
   const perLine = lines.map((text, i) => [
     ...rules.filter((r) => ((!install && r.uninstallTest) || r.test).test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
@@ -260,7 +261,7 @@ const shellcheck = (script, file) => {
   if (run.error || !run.stdout) return [];
   return JSON.parse(run.stdout).comments.map((c) => ({
     rule: `G2.shellcheck.SC${c.code}`,
-    severity: 'error',
+    severity: severityFor(`G2.shellcheck.SC${c.code}`),
     file,
     line: c.line,
     message: c.message,

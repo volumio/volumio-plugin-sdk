@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { severityFor } from './severity.js';
 
 const PERMISSIVE = new Set(['MIT', 'MIT-0', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'Apache-2.0', 'MPL-2.0', 'Zlib', 'CC0-1.0', 'Unlicense', 'BlueOak-1.0.0']);
 // Non-SPDX spellings such as GPLV3 are still GPL.
@@ -92,12 +93,12 @@ export function licenceFindings(dir, source) {
       // Packages older than the field keep their licence in a file or the README.
       const where = licence === undefined ? licenceFileOf(join(dir, pkgDir)) : undefined;
       if (where) {
-        return [{ rule: RULES.missing.rule, severity: 'warning', file: `${pkgDir}/package.json`, message: `${pkg.name}@${pkg.version}: no license field; licence in ${where}`, fix: 'Check that the licence allows redistribution' }];
+        return [{ rule: 'G2.licence.no-field', severity: severityFor('G2.licence.no-field'), file: `${pkgDir}/package.json`, message: `${pkg.name}@${pkg.version}: no license field; licence in ${where}`, fix: 'Check that the licence allows redistribution' }];
       }
       const text = (typeof licence === 'object' && licence ? licence.type : licence) || 'no licence';
       return [{
         rule: RULES[kind].rule,
-        severity: kind === 'missing' && source !== 'package.json' ? 'error' : 'warning',
+        severity: severityFor(RULES[kind].rule, source),
         file: `${pkgDir}/package.json`,
         message: `${pkg.name}@${pkg.version}: ${text}`,
         fix: RULES[kind].fix,

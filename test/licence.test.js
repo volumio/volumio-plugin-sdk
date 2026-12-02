@@ -55,7 +55,7 @@ test('a dependency with no license field but a licence file or README section is
   writeFileSync(join(dir, 'node_modules', 'readme', 'README.md'), '# readme\n\n## License\n\nMIT\n');
   assert.deepEqual(brief(licenceFindings(dir, 'manifest')), [
     'error G2.licence.missing bare@1.0.0: no licence',
-    'warning G2.licence.missing ms@1.0.0: no license field; licence in LICENSE',
-    'warning G2.licence.missing readme@1.0.0: no license field; licence in README.md',
+    'warning G2.licence.no-field ms@1.0.0: no license field; licence in LICENSE',
+    'warning G2.licence.no-field readme@1.0.0: no license field; licence in README.md',
   ]);
 });

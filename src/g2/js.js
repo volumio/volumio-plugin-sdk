@@ -3,6 +3,7 @@ import { extname, join } from 'node:path';
 import { Linter } from 'eslint';
 import { rule } from './rule.js';
 import { NOT_SHIPPED } from '../ships.js';
+import { severityFor } from '../severity.js';
 
 const FIXES = {
   'G2.js.sync-exec': 'Use execFile or spawn and wait on the result asynchronously',
@@ -40,12 +41,12 @@ const verify = (code, file) => {
  * G2 JavaScript checks on one source text.
  * @param {string} code
  * @param {string} file path relative to the plugin root, used in findings
- * @returns {Array<{ rule: string, severity: 'error', file: string, line: number, message: string, fix: string }>}
+ * @returns {Array<{ rule: string, severity: 'error' | 'warning', file: string, line: number, message: string, fix: string }>}
  */
 export function lintSource(code, file) {
   return verify(code, file).filter((m) => m.fatal || m.ruleId === 'volumio/g2').map((m) => {
     const id = m.fatal ? 'G2.js.parse' : m.messageId;
-    return { rule: id, severity: 'error', file, line: m.line, message: m.message, fix: FIXES[id] };
+    return { rule: id, severity: severityFor(id), file, line: m.line, message: m.message, fix: FIXES[id] };
   });
 }
 

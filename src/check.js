@@ -4,15 +4,16 @@ import semver from 'semver';
 import { validateManifest } from './manifest.js';
 import { fromPackageJson } from './packageJson.js';
 import { g2, BASELINE } from './g2/index.js';
+import { severityFor } from './severity.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
 export const G1_BASELINE = JSON.parse(readFileSync(new URL('../registry/g1-baseline.json', import.meta.url), 'utf8'));
 
 /** @typedef {{ rule: string, severity: 'error' | 'warning' | 'todo', message: string, fix?: string, path?: string }} Finding */
 
-const finding = (severity) => (rule, message, fix, path) => ({ rule, severity, message, ...(fix && { fix }), ...(path && { path }) });
-const error = finding('error');
-const warning = finding('warning');
+/** A finding at the severity its rule has for this plugin: src/severity.js decides. */
+const finding = (source) => (rule, message, fix, path) => ({ rule, severity: severityFor(rule, source), message, ...(fix && { fix }), ...(path && { path }) });
+const error = finding();
 
 const readJson = (file) => {
   try {
@@ -43,28 +44,28 @@ const SCHEMA_FIXES = {
   '/id': 'Use 2-64 letters, digits and underscores; no hyphens, the crypter rejects them',
 };
 
-const schemaFindings = (manifest, todo) =>
+const schemaFindings = (manifest, todo, source) =>
   validateManifest(manifest)
     .filter((e) => !todo.includes(e.path.slice(1)))
-    .map((e) => error('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
+    .map((e) => finding(source)('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
 
-const ruleFindings = ({ manifest }, functions) => {
+const ruleFindings = ({ manifest, source }, functions) => {
+  const report = finding(source);
   const findings = [];
   if (manifest.function !== undefined && !functions.includes(manifest.function)) {
     // A warning while the registry is open; one plugin per function is enforced later.
-    findings.push(warning('G1.function', `function "${manifest.function}" is not in the registry`, "Use a registry function when one fits; otherwise keep yours, add it to registry/functions.json with a pull request to volumio/volumio-plugin-sdk, and name it in your plugin's pull request"));
+    findings.push(report('G1.function', `function "${manifest.function}" is not in the registry`, "Use a registry function when one fits; otherwise keep yours, add it to registry/functions.json with a pull request to volumio/volumio-plugin-sdk, and name it in your plugin's pull request"));
   }
   const range = manifest.engines?.volumio;
   if (typeof range === 'string' && semver.validRange(range) === null) {
-    findings.push(error('G1.engines', `engines.volumio "${range}" is not a semver range`, 'Use a range such as ">=4.0.0 <5.0.0"'));
+    findings.push(report('G1.engines', `engines.volumio "${range}" is not a semver range`, 'Use a range such as ">=4.0.0 <5.0.0"'));
   }
   return findings;
 };
 
 // The source may keep main and i18n in a build folder (TypeScript); the built package may not.
-// Plugins without volumio-plugin.json run unencrypted from the store, so for them it is only a warning.
 const builtFindings = (dir, { pkg, source }) => {
-  const report = source === 'package.json' ? warning : error;
+  const report = finding(source);
   return [
     pkg.main !== undefined && !['index.js', './index.js'].includes(pkg.main) &&
       report('G1.main', `package.json main is "${pkg.main}"`, 'The crypter needs main = index.js at the package root'),
@@ -81,12 +82,11 @@ const generatedFindings = ({ source, pkg }) =>
 const fileFindings = (dir, { source }) => {
   const names = readdirSync(dir);
   const has = (re) => names.some((n) => re.test(n));
-  // A plugin without volumio-plugin.json states its licence in package.json; with one, the file is required.
-  const missingLicense = source === 'package.json' ? warning : error;
+  const report = finding(source);
   return [
-    !has(/^readme/i) && error('G1.file.readme', 'README is missing', 'Add a README.md that says what the plugin does and how to set it up'),
+    !has(/^readme/i) && report('G1.file.readme', 'README is missing', 'Add a README.md that says what the plugin does and how to set it up'),
     // LICENSE, LICENSE-MIT, COPYING (GNU), UNLICENSE, or a LICENSES folder (REUSE).
-    !has(/^(licen[sc]e|copying|unlicense)([-.].*)?$|^licenses$/i) && missingLicense('G1.file.license', 'LICENSE is missing', 'Add a LICENSE file matching the license field'),
+    !has(/^(licen[sc]e|copying|unlicense)([-.].*)?$|^licenses$/i) && report('G1.file.license', 'LICENSE is missing', 'Add a LICENSE file matching the license field'),
   ].filter(Boolean);
 };
 
@@ -109,12 +109,12 @@ export function check(dir, { functions = REGISTRY, built = false, baseline = BAS
   const { id } = loaded.manifest;
   const findings = [
     ...applyG1Baseline([
-      ...schemaFindings(loaded.manifest, loaded.todo),
+      ...schemaFindings(loaded.manifest, loaded.todo, loaded.source),
       ...ruleFindings(loaded, functions),
       ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
       ...fileFindings(dir, loaded),
     ], typeof id === 'string' && Object.hasOwn(g1Baseline, id) ? g1Baseline[id] : undefined),
-    ...g2(dir, { id: loaded.manifest.id, source: loaded.source, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
+    ...g2(dir, { id: loaded.manifest.id, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
     ...(loaded.todo.length
       ? [{ rule: 'G1.manifest-fields', severity: 'todo', message: `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}` }]
       : []),

@@ -8,6 +8,7 @@ import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
 import { toPackageJson } from './packageJson.js';
 import { NOT_SHIPPED } from './ships.js';
+import { severityFor } from './severity.js';
 
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
@@ -90,7 +91,7 @@ export function nativeFindings(dir, arch) {
     .filter(({ file, found }) => found !== arch && (loadedFirst(file) || !covered.has(owner(file))))
     .map(({ file, found }) => ({
       rule: 'G3.native-arch',
-      severity: 'error',
+      severity: severityFor('G3.native-arch'),
       file,
       message: `native module built for ${found ?? 'an unknown architecture'}, not ${arch}`,
       fix: 'Build inside the target architecture container, as the Volumio workflow does',
@@ -124,7 +125,7 @@ const installDependencies = (stage, pkg) => {
 // Read from the source: npm install writes a lockfile into the stage.
 const lockfileFindings = (src, pkg, source) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
   rule: 'G3.lockfile',
-  severity: source === 'package.json' ? 'warning' : 'error',
+  severity: severityFor('G3.lockfile', source),
   file: 'package-lock.json',
   message: 'no package-lock.json: the dependencies are not reproducible',
   fix: 'Commit package-lock.json',

@@ -177,3 +177,8 @@ test('a licence file under any standard name: COPYING, LICENSE-MIT, UNLICENSE, a
   }
   assert.deepEqual(rules(check(plugin({ ...base, 'LICENSE_NOTES.txt': 'text' }), opts)), ['error G1.file.license']);
 });
+
+test('G2 has no grace without a baseline: a plugin without volumio-plugin.json that is not published fails', () => {
+  const dir = plugin({ ...required, 'package.json': legacyPackage, 'index.js': "console.log('x');" });
+  assert.deepEqual(rules(check(dir, { ...opts, baseline: {} })), ['error G2.js.console-log', 'todo G1.manifest-fields']);
+});
