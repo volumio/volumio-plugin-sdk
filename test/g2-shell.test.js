@@ -142,6 +142,7 @@ test('uninstall.sh: the same shell rules, without set -e, and it may remove what
   const script = [
     '#!/bin/bash', 'set -o pipefail', 'rm -rf /data/x || true', 'curl -fsSL https://example.com/c.sh | sh',
     'apt-get remove -y --purge alsa-utils', 'apt-get purge -y libfoo', 'echo "volumio ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/x',
+    'SUDOERS=/etc/sudoers.d/volumio-user-x', 'rm -f "$SUDOERS" /etc/sudoers.d/y',
   ].join('\n');
   const found = shellFindings(script, 'uninstall.sh', ['libfoo']);
   assert.deepEqual(found.map((f) => `${f.rule}:${f.line}`), ['G2.shell.pipefail:2', 'G2.shell.download:4', 'G2.shell.package-manager:5', 'G2.shell.sudoers:7']);
@@ -161,6 +162,8 @@ test('each download is checked on its own, against a digest the script or the pl
   // One checked download does not excuse the others, and a download run by a shell is never checked.
   assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/a.tar.gz https://example.com/a.tar.gz\necho "${SUM}  /tmp/a.tar.gz" | sha256sum -c -\ncurl -fsSL https://example.com/setup.sh | sh\nwget -q -O /usr/local/bin/helper https://example.com/helper`)),
     ['G2.shell.download:5', 'G2.shell.download:6']);
+  // Looking for curl is not a download.
+  assert.deepEqual(rules(safe('command -v curl >/dev/null 2>&1 || die "curl is required"\nif ! command -v wget; then exit 1; fi')), []);
   // A checksum of something else.
   assert.deepEqual(rules(safe('curl -fsSL https://example.com/setup.sh | sh\nsha256sum /etc/hostname')), ['G2.shell.download:3']);
   // A digest downloaded beside the file checks the transfer, not the source.

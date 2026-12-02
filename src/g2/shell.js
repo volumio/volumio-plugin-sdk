@@ -35,8 +35,11 @@ const LINE_RULES = [
     message: '{file} runs a package manager',
     fix: 'Ship npm dependencies inside the package; install Debian packages with apt-get, declared in system.apt',
   },
-  // On the raw line: a quoted sudoers path is still written.
-  { rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead' },
+  // On the raw line: a quoted sudoers path is still written. uninstall.sh may remove the rule an older install.sh wrote.
+  {
+    rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, uninstallTest: /(>|\b(?:tee|cp|mv|install|ln)\b[^;&|]*)\s*["']?\/etc\/sudoers/,
+    message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead',
+  },
 ];
 
 // The system's package tools, allow-listed: install.sh may update APT and install the packages system.apt declares,
@@ -114,6 +117,8 @@ const continued = (code, i) => {
 // against a digest written in the script or a checksum file the script did not download.
 // ponytail: line heuristics; a download read before its check is not seen. Parse with shfmt if that matters.
 const DOWNLOADER = /\b(curl|wget)\b/;
+// curl or wget as the command a piece runs, not a word in it: `command -v curl` downloads nothing.
+const DOWNLOAD_COMMAND = /(?:^|\$\(|`|<\(|\()\s*(?:(?:if|then|else|elif|do|while|until|!|exec|time|command)\s+)*(?:[A-Za-z_]\w*=\S*\s+)*(?:sudo\s+(?:-\S+\s+)*)?(?:\S*\/)?(?:curl|wget)\b/;
 const TO_SHELL = /\|\s*(sudo\s+)?(ba|da|z)?sh\b|\b(?:(?:ba|da|z)?sh|eval|source|\.)\s+(?:-c\s+)?["']?(?:\$\(|<\(|`)\s*(?:sudo\s+)?(?:curl|wget)\b/;
 const VERIFY = /\bsha(256|512)sum\b[^;&|]*?\s(-c|--check)\b/;
 const DIGEST = /\b(?:[0-9a-f]{128}|[0-9a-f]{64})\b/i;
@@ -162,12 +167,11 @@ const downloadFindings = (lines, code) => {
   const downloads = code.flatMap((c, i) => {
     if (!DOWNLOADER.test(c)) return [];
     const command = continued(code, i);
-    if (TO_SHELL.test(command)) return [{ line: i + 1, shell: true }];
     const pieces = command.match(PIECES) ?? [];
-    return pieces.flatMap((piece, k) => {
-      if (!DOWNLOADER.test(piece) || PRINTS.test(piece)) return [];
-      return [{ line: i + 1, out: pieces[k + 1]?.trim() === '|' ? undefined : outputOf(piece) }];
-    });
+    const found = pieces.map((piece, k) => ({ piece, k })).filter(({ piece }) => DOWNLOAD_COMMAND.test(piece) && !PRINTS.test(piece));
+    if (!found.length) return [];
+    if (TO_SHELL.test(command)) return [{ line: i + 1, shell: true }];
+    return found.map(({ piece, k }) => ({ line: i + 1, out: pieces[k + 1]?.trim() === '|' ? undefined : outputOf(piece) }));
   });
   const outputs = downloads.map((d) => d.out).filter(Boolean);
   const downloaded = (file) => outputs.some((o) => o === file || base(o) === base(file));
@@ -213,7 +217,7 @@ export function shellFindings(script, file, apt = []) {
   const finding = (rule, { line, message, fix }) => ({ rule, severity: 'error', file, line, message: message.replace('{file}', file), fix });
   const byLine = (rule, found) => found.map((f) => finding(rule, f));
   const perLine = lines.map((text, i) => [
-    ...rules.filter((r) => r.test.test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
+    ...rules.filter((r) => ((!install && r.uninstallTest) || r.test).test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
     // On the line the tool is on, not on a line it continues from.
     ...(APT_ON.test(code[i]) ? byLine('G2.shell.package-manager', aptFindings(commandsOf(continued(code, i)), apt, file).map((f) => ({ ...f, line: i + 1 }))) : []),
   ]);
