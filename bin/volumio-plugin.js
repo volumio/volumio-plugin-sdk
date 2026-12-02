@@ -11,7 +11,7 @@ import { gitleaksVersion } from '../src/g2/secrets.js';
 import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
-import { defaultArch, SANDBOX_ARCHES, sandbox, sandboxBaseline } from '../src/sandbox.js';
+import { sandbox, sandboxBaseline } from '../src/sandbox.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
@@ -20,7 +20,7 @@ const USAGE = `Usage:
   volumio-plugin arch [plugin-dir]
   volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
-  volumio-plugin sandbox <zip> [--arch amd64|armhf] [--json]
+  volumio-plugin sandbox <zip> [--json]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -163,13 +163,12 @@ const commands = {
   // G4: boots a Volumio release in Docker (scripts/sandbox-image.sh), installs and starts the package
   // there, and compares what changed with the manifest.
   async sandbox(args) {
-    const { values, positionals: [zip] } = parse(args, { arch: { type: 'string' }, json: { type: 'boolean' } });
-    const arch = values.arch ?? defaultArch();
-    if (!zip || !SANDBOX_ARCHES.includes(arch)) return usage();
+    const { values, positionals: [zip] } = parse(args, { json: { type: 'boolean' } });
+    if (!zip) return usage();
     process.stderr.write('Recording what Volumio itself does, with the hello example\n');
-    const baseline = await sandboxBaseline({ arch });
-    process.stderr.write(`Installing and starting ${zip} in the ${arch} sandbox\n`);
-    const result = await sandbox(zip, { arch, baseline });
+    const baseline = await sandboxBaseline();
+    process.stderr.write(`Installing and starting ${zip}\n`);
+    const result = await sandbox(zip, { baseline });
     process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result));
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },

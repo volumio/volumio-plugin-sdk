@@ -14,12 +14,13 @@ import { packagePlugin } from './package.js';
 import { connect } from './socketio.js';
 
 export const SANDBOX_VERSION = '4.245';
-const PLATFORMS = { amd64: 'linux/amd64', armhf: 'linux/arm/v7' };
+// ponytail: armhf only, the architecture most devices run. 64-bit ARM Linux hosts (GitHub's
+// ubuntu-24.04-arm runners) run it natively; others emulate it, slowly.
+const PLATFORMS = { armhf: 'linux/arm/v7' };
 export const SANDBOX_ARCHES = Object.keys(PLATFORMS);
+const ARCH = 'armhf';
 /** The image scripts/sandbox-image.sh builds for arch. */
-export const sandboxImage = (arch) => `volumio-sandbox:${SANDBOX_VERSION}-${arch}`;
-/** The faster one here: 64-bit ARM Linux hosts run armhf natively, the others amd64. */
-export const defaultArch = () => (process.arch === 'arm64' ? 'armhf' : 'amd64');
+export const sandboxImage = (arch = ARCH) => `volumio-sandbox:${SANDBOX_VERSION}-${arch}`;
 
 // Watches the DNS queries of the sandbox, sharing its network. Multi-arch and pinned: it runs on
 // the host's own architecture, whatever the sandbox's.
@@ -156,7 +157,7 @@ const unzipped = (zip) => {
  *   baseline: what sandboxBaseline() recorded, so that what Volumio itself does is left out
  * @returns {Promise<{ id?: string, source?: string, findings: object[], observation?: object, started?: boolean, log?: string }>}
  */
-export async function sandbox(zip, { arch = defaultArch(), image, baseline, timeouts = TIMEOUTS } = {}) {
+export async function sandbox(zip, { arch = ARCH, image, baseline, timeouts = TIMEOUTS } = {}) {
   const dir = unzipped(zip);
   let loaded;
   try {
@@ -188,7 +189,7 @@ export async function sandbox(zip, { arch = defaultArch(), image, baseline, time
  * nothing on its own: the hello example, through the same steps. Pass it to sandbox() as baseline.
  * @returns {Promise<import('./g4.js').Observation>}
  */
-export async function sandboxBaseline({ arch = defaultArch(), image, timeouts = TIMEOUTS } = {}) {
+export async function sandboxBaseline({ arch = ARCH, image, timeouts = TIMEOUTS } = {}) {
   const out = mkdtempSync(join(tmpdir(), 'volumio-baseline-'));
   try {
     // Packaged like any plugin: the zip carries its node_modules (kew).

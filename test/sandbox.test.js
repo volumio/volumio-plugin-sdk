@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packagePlugin } from '../src/package.js';
-import { defaultArch, parseDns, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
+import { parseDns, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
 
 const HELLO = new URL('../examples/hello', import.meta.url);
 
@@ -35,17 +35,17 @@ test('a package without install.sh is refused before any container starts', asyn
   assert.deepEqual(rules(await sandbox(pkg(t, null))), ['G4.install install.sh is missing: Volumio refuses the install']);
 });
 
-// The rest boots the image scripts/sandbox-image.sh builds for this host.
-const arch = defaultArch();
-const hasImage = spawnSync('docker', ['image', 'inspect', sandboxImage(arch)], { stdio: 'ignore' }).status === 0;
-const skip = !hasImage && `${sandboxImage(arch)} not built`;
+// The rest boots the image scripts/sandbox-image.sh builds.
+// A Docker that does not answer counts as no image, rather than hanging the whole suite.
+const hasImage = spawnSync('docker', ['image', 'inspect', sandboxImage()], { stdio: 'ignore', timeout: 15000 }).status === 0;
+const skip = !hasImage && `${sandboxImage()} not built`;
 let baseline;
 before(async () => {
-  if (hasImage) baseline = await sandboxBaseline({ arch });
+  if (hasImage) baseline = await sandboxBaseline();
 });
 
 test('the hello example installs and starts with nothing to report', { skip }, async (t) => {
-  const result = await sandbox(pkg(t), { arch, baseline });
+  const result = await sandbox(pkg(t), { baseline });
   assert.equal(result.started, true);
   assert.deepEqual(rules(result), []);
 });
@@ -55,7 +55,7 @@ test('undeclared writes, units and hosts are reported', { skip }, async (t) => {
     'echo "volumio ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/x',
     'touch /etc/systemd/system/x.service',
     'curl -s -o /dev/null http://example.com || true',
-  ].join('\n')), { arch, baseline });
+  ].join('\n')), { baseline });
   assert.deepEqual(rules(result), [
     'G4.service adds or changes the systemd unit x.service',
     'G4.write /etc/sudoers.d/x',
@@ -64,6 +64,6 @@ test('undeclared writes, units and hosts are reported', { skip }, async (t) => {
 });
 
 test('a failing install.sh fails the install', { skip }, async (t) => {
-  const [first] = rules(await sandbox(pkg(t, 'echo broken >&2; exit 3'), { arch, baseline }));
+  const [first] = rules(await sandbox(pkg(t, 'echo broken >&2; exit 3'), { baseline }));
   assert.equal(first, 'G4.install Volumio could not install it');
 });

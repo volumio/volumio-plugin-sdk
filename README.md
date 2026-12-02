@@ -125,14 +125,14 @@ G4 boots a real Volumio release in a container, installs the plugin package thro
 
 What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps and subtracts what that run changed and looked up.
 
-Build the image once with Docker; it needs about 13 GB free on Docker's disk. It is the root filesystem of the pinned V4 release of that architecture (`VOLUMIO_VERSION`, the URLs and their sha256 in the script), with the disk mounts taken out of `fstab` so systemd boots in a container:
+Build the image once with Docker; it needs about 13 GB free on Docker's disk. It is the root filesystem of the pinned V4 Raspberry Pi release (`VOLUMIO_VERSION`, the URL and its sha256 in the script), armhf, with the disk mounts taken out of `fstab` so systemd boots in a container:
 
 ```bash
-scripts/sandbox-image.sh <amd64|armhf>   # tag volumio-sandbox:<version>-<arch>
-volumio-plugin sandbox <zip> [--arch amd64|armhf] [--json]
+scripts/sandbox-image.sh armhf   # tag volumio-sandbox:<version>-armhf
+volumio-plugin sandbox <zip> [--json]
 ```
 
-`--arch` defaults to the one this computer runs natively: armhf on 64-bit ARM Linux (GitHub's `ubuntu-24.04-arm` runners included), amd64 elsewhere. An Apple Silicon Mac runs neither natively: Docker emulates both, slowly, and systemd may not boot. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does.
+The zip is the armhf package. 64-bit ARM Linux runs it natively, GitHub's `ubuntu-24.04-arm` runners included. Other computers emulate it: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does.
 
 ## Releasing
 
