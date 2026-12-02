@@ -71,17 +71,19 @@ test('package files count under /usr whichever path dpkg lists them by, and thei
 
 test('what dpkg rewrites for any package is left out only when a package was installed', () => {
   const changes = parseDiff(['C /etc/alternatives', 'A /etc/alternatives/open', 'C /var/cache/fontconfig', 'A /var/cache/fontconfig/x.cache-8',
-    'C /usr/lib/arm-linux-gnueabihf/gio/modules/giomodule.cache'].join('\n'));
+    'C /usr/lib/arm-linux-gnueabihf/gio/modules/giomodule.cache', 'C /etc/group', 'C /etc/gshadow-',
+    'A /usr/lib/python3/dist-packages/yt_dlp/__pycache__', 'A /usr/lib/python3/dist-packages/yt_dlp/__pycache__/a.cpython-311.pyc'].join('\n'));
   assert.deepEqual(g4(manifest, { ...empty, changes, packages: ['jq'], packageFiles: ['/usr/bin/jq'] }), []);
   assert.deepEqual(rules(g4(manifest, { ...empty, changes })), [
     'G4.write /etc/alternatives/open', 'G4.write /var/cache/fontconfig/x.cache-8', 'G4.write /usr/lib/arm-linux-gnueabihf/gio/modules/giomodule.cache',
+    'G4.write /etc/group', 'G4.write /etc/gshadow-', 'G4.write /usr/lib/python3/dist-packages/yt_dlp/__pycache__',
   ]);
 });
 
 test('the updater, tool caches, Volumio\'s own hosts and apt\'s archives are not the plugin', () => {
   const run = {
     ...empty,
-    changes: parseDiff('A /data/updatesHistoryFile\nA /root/.npm\nA /root/.npm/_cacache\nA /root/.config\nA /root/.config/configstore\nA /root/.config/configstore/x.json'),
+    changes: parseDiff('A /data/updatesHistoryFile\nC /var/lib/mpd/tag_cache\nA /root/.npm\nA /root/.npm/_cacache\nA /root/.config\nA /root/.config/configstore\nA /root/.config/configstore/x.json'),
     hosts: ['updater2.volumio.org', 'archive.raspbian.org', 'registry.npmjs.org'],
   };
   assert.deepEqual(rules(g4(manifest, run)), ['G4.network contacts registry.npmjs.org']);

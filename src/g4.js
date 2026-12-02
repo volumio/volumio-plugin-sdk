@@ -13,17 +13,23 @@ const UNIT = /^(.+\.(service|timer|socket))(\.d)?$/;
 // ponytail: fixed list, grown from the calibration runs; the baseline run removes the rest of the
 // backend's own noise, except what it writes at random times (the updater, telemetry).
 const ALWAYS = ['/tmp', '/var/tmp', '/run', '/var/log', '/data/temp', '/data/configuration/plugins.json', '/data/telemetry',
-  '/data/updatesHistoryFile', '/data/volumio-update.tmp',
+  '/data/updatesHistoryFile', '/data/volumio-update.tmp', '/var/lib/mpd/tag_cache',
   '/var/lib/apt', '/var/cache/apt', '/var/lib/dpkg', '/var/cache/debconf', '/var/cache/ldconfig', '/etc/ld.so.cache',
   // Caches of the tools install.sh runs as root.
-  '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore',
+  '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore', '/home/volumio/.cache',
   // PulseAudio's client state, written by whatever uses libpulse as root.
   '/root/.config/pulse'];
 // What dpkg's triggers and maintainer scripts rewrite whenever a package is installed or upgraded.
 const PACKAGE_SIDE_EFFECTS = ['/etc/alternatives', '/var/cache/fontconfig', '/usr/share/icons', '/usr/share/mime',
   '/usr/share/glib-2.0/schemas/gschemas.compiled', '/usr/share/applications/mimeinfo.cache', '/usr/share/info/dir',
-  '/usr/lib/udev/hwdb.bin', '/var/lib/systemd/deb-systemd-helper-enabled', '/var/lib/systemd/deb-systemd-user-helper-enabled'];
-const PACKAGE_CACHES = /^\/usr\/lib\/[^/]+\/(gio\/modules\/giomodule\.cache|gtk-[23]\.0\/[^/]+\/immodules\.cache|gdk-pixbuf-2\.0\/[^/]+\/loaders\.cache)$/;
+  '/usr/lib/udev/hwdb.bin', '/var/lib/systemd/deb-systemd-helper-enabled', '/var/lib/systemd/deb-systemd-user-helper-enabled',
+  // Users and groups a package's postinst adds.
+  ...['passwd', 'shadow', 'group', 'gshadow'].flatMap((f) => [`/etc/${f}`, `/etc/${f}-`])];
+const PACKAGE_CACHES = [
+  /^\/usr\/lib\/[^/]+\/(gio\/modules\/giomodule\.cache|gtk-[23]\.0\/[^/]+\/immodules\.cache|gdk-pixbuf-2\.0\/[^/]+\/loaders\.cache|vlc\/plugins\/plugins\.dat)$/,
+  // Python byte code py3compile writes for a Debian package.
+  /^\/usr\/lib\/python3\/dist-packages\/(.+\/)?__pycache__(\/|$)/,
+];
 // Hosts the backend calls at random times, and apt's archives: what apt installs is judged by G4.apt.
 const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is',
   'archive.raspberrypi.com', 'archive.raspbian.org', 'raspbian.raspberrypi.org', 'deb.debian.org', 'security.debian.org'];
@@ -75,7 +81,7 @@ export function g4(manifest, run, { source = 'v2', baseline } = {}) {
   const allowed = [...own, ...ALWAYS, ...UNIT_DIRS, ...declared.system.writes, ...(dpkgRan ? PACKAGE_SIDE_EFFECTS : [])];
   // A folder created on the way to an allowed path (/data/plugins/<type>) is part of it.
   const writes = topmost(changed.filter((p) =>
-    !underAny(p, allowed) && !allowed.some((root) => under(root, p)) && !packageFiles.includes(p) && !(dpkgRan && PACKAGE_CACHES.test(p))));
+    !underAny(p, allowed) && !allowed.some((root) => under(root, p)) && !packageFiles.includes(p) && !(dpkgRan && PACKAGE_CACHES.some((cache) => cache.test(p)))));
 
   return [
     ...packages.filter((p) => !declared.system.apt.includes(p)).map((p) =>
