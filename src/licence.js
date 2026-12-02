@@ -55,6 +55,19 @@ const packageDirs = (root, modules = 'node_modules') => {
     .flatMap((dir) => [dir, ...packageDirs(root, `${dir}/node_modules`)]);
 };
 
+const LICENCE_FILE = /^(licen[cs]e|copying|unlicense)([-.].*)?$/i;
+const README = /^readme(\.(md|markdown|txt))?$/i;
+const LICENCE_SECTION = /^#+\s*licen[cs]e\b/im;
+
+/** The file a package keeps its licence in, when its package.json names none. */
+const licenceFileOf = (pkgPath) => {
+  const names = readdirSync(pkgPath).toSorted();
+  const file = names.find((n) => LICENCE_FILE.test(n));
+  if (file) return file;
+  const readme = names.find((n) => README.test(n));
+  return readme && LICENCE_SECTION.test(readFileSync(join(pkgPath, readme), 'utf8')) ? readme : undefined;
+};
+
 const RULES = {
   missing: { rule: 'G2.licence.missing', fix: 'Replace the dependency: without a licence it cannot be redistributed' },
   copyleft: { rule: 'G2.licence.copyleft', fix: 'Fine for a community plugin; a plugin Verified for products needs a review of the source obligations' },
@@ -76,6 +89,11 @@ export function licenceFindings(dir, source) {
       const licence = pkg.license ?? pkg.licenses?.[0];
       const kind = classify(licence);
       if (kind === 'permissive') return [];
+      // Packages older than the field keep their licence in a file or the README.
+      const where = licence === undefined ? licenceFileOf(join(dir, pkgDir)) : undefined;
+      if (where) {
+        return [{ rule: RULES.missing.rule, severity: 'warning', file: `${pkgDir}/package.json`, message: `${pkg.name}@${pkg.version}: no license field; licence in ${where}`, fix: 'Check that the licence allows redistribution' }];
+      }
       const text = (typeof licence === 'object' && licence ? licence.type : licence) || 'no licence';
       return [{
         rule: RULES[kind].rule,

@@ -178,3 +178,23 @@ test('a download is checked by a literal digest, a digest the script assigns, or
   assert.deepEqual(rules(safe('curl -fsSLO https://example.com/pkg-1.0.tar.gz\nsha256sum -c "$PLUGIN_DIR/checksums.txt"')), []);
   assert.deepEqual(rules(safe(`wget -P /tmp https://example.com/pkg.deb\necho "${'b'.repeat(128)}  /tmp/pkg.deb" | sha512sum --check`)), []);
 });
+
+test('a download held to a signature, against a key the script did not download, is checked', () => {
+  const key = '/data/plugins/miscellanea/x/release.pub';
+  assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/h.tar.gz https://example.com/h.tar.gz\ncurl -fsSL -o /tmp/h.tar.gz.sig https://example.com/h.tar.gz.sig\nopenssl pkeyutl -verify -pubin -inkey ${key} -rawin -in /tmp/h.tar.gz -sigfile /tmp/h.tar.gz.sig`)), []);
+  // A signed list of digests: the list is trusted once its signature is, then it checks the file.
+  assert.deepEqual(rules(safe('curl -fsSL -o /tmp/h.tar.gz https://example.com/h.tar.gz\ncurl -fsSL -o /tmp/SHA256SUMS https://example.com/SHA256SUMS\ncurl -fsSL -o /tmp/SHA256SUMS.asc https://example.com/SHA256SUMS.asc\ngpgv --keyring /data/plugins/miscellanea/x/release.gpg /tmp/SHA256SUMS.asc /tmp/SHA256SUMS\n(cd /tmp && shasum -a 256 -c SHA256SUMS)')), []);
+  assert.deepEqual(rules(safe('curl -fsSL -o /tmp/f https://example.com/f\nminisign -Vm /tmp/f -P RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3')), []);
+});
+
+test('a signature checked with a key downloaded too, or imported from a download, checks nothing', () => {
+  assert.deepEqual(rules(safe('curl -fsSL -o /tmp/f https://example.com/f\ncurl -fsSL -o /tmp/f.sig https://example.com/f.sig\ncurl -fsSL -o /tmp/key.pem https://example.com/key.pem\nopenssl dgst -sha256 -verify /tmp/key.pem -signature /tmp/f.sig /tmp/f')),
+    ['G2.shell.download:3', 'G2.shell.download:4', 'G2.shell.download:5']);
+  assert.deepEqual(rules(safe('curl -fsSL https://example.com/key.asc | gpg --import\ncurl -fsSL -o /tmp/f https://example.com/f\ncurl -fsSL -o /tmp/f.asc https://example.com/f.asc\ngpg --verify /tmp/f.asc /tmp/f')),
+    ['G2.shell.download:3', 'G2.shell.download:4', 'G2.shell.download:5']);
+});
+
+test('a digest computed and compared with a literal is a check', () => {
+  assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/f https://example.com/f\n[ "$(sha256sum /tmp/f | cut -d' ' -f1)" = "${SUM}" ]`)), []);
+  assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/f https://example.com/f\necho "${SUM}  /tmp/f" | shasum -a 256 -c -`)), []);
+});

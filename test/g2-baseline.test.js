@@ -35,3 +35,9 @@ test('a plugin whose id is an Object property name has no baseline', async () =>
   writeFileSync(join(dir, 'index.js'), "console.log('x');");
   assert.deepEqual(brief(g2(dir, { id: 'constructor', source: 'v1' }, {})), ['warning G2.js.console-log:1']);
 });
+
+test('a finding its rule made a warning stays a warning, with or without a baseline', () => {
+  const soft = [{ rule: 'G2.secret.generic-api-key', file: 'lib/a.js', line: 1, severity: 'warning', message: 'x' }];
+  assert.deepEqual(brief(applyBaseline(soft, undefined, 'v2')), ['warning G2.secret.generic-api-key:1']);
+  assert.deepEqual(brief(applyBaseline(soft, {}, 'v2')), ['warning G2.secret.generic-api-key:1']);
+});

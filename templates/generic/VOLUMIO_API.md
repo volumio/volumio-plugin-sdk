@@ -8,7 +8,7 @@ How Volumio 4 runs a plugin whose manifest says `"engines": { "api": "1" }`: wha
 - `context.coreCommand` is Volumio's command router (`this.commandRouter` in the template), `context.logger` its log.
 - Node 20.5, CommonJS (`require`). Code that needs a build step keeps the built `index.js` at the package root.
 - The plugin lives in `/data/plugins/<type>/<id>/`, its saved settings in `/data/configuration/<type>/<id>/config.json`.
-- `v-conf` comes from Volumio's own copy, `/volumio/node_modules/v-conf`, as in the template; other dependencies go in `package.json`.
+- `v-conf` comes from Volumio's own copy, `require('/volumio/node_modules/v-conf')`, as in the template: it is GPL-3.0, so the plugin does not ship one. Every other dependency, `kew` included, goes in `package.json` and ships inside the plugin.
 
 ## Promises: kew only
 
@@ -72,7 +72,7 @@ Through `this.commandRouter`. Only these are covered by this contract:
 | `rebuildALSAConfiguration()` | A plugin with the `aampp` permission has Volumio rebuild the ALSA chain after it rewrites its snippet. A kew promise |
 | `sharedVars.registerCallback('alsa.outputdevice', callback)` | Calls `callback` each time the user picks another output device |
 
-Never assign to a `commandRouter` method, and never `require` Volumio's own files.
+Never assign to a `commandRouter` method, and never `require` Volumio's own code (`/volumio/app/...`). The one module a plugin takes from Volumio is `v-conf`, by that literal path.
 
 ## Audio: AAMPP
 

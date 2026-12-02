@@ -4,15 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const libQ = require('kew');
 
-// Volumio's own copy, as every plugin on the device uses; the tests use the devDependency.
-const volumioModule = (name) => {
+// v-conf is GPL-3.0: the plugin loads Volumio's copy rather than ship one. The tests use the devDependency.
+const VConf = (() => {
   try {
-    return require(`/volumio/node_modules/${name}`);
+    return require('/volumio/node_modules/v-conf');
   } catch {
-    return require(name);
+    return require('v-conf');
   }
-};
-const VConf = volumioModule('v-conf');
+})();
 
 // What the plugin offers. Replace it with calls to your service.
 const catalog = require('./catalog.json');
