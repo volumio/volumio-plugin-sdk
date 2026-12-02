@@ -59,7 +59,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 
 ## G2: static checks
 
-`check` also runs G2 on every JavaScript file the package ships (`node_modules` excluded: `G2.audit` and `G2.licence` read the dependencies) and on `install.sh` and `uninstall.sh`.
+`check` also runs G2 on every JavaScript file the package ships (`node_modules` excluded: `G2.audit` and `G2.licence` read the dependencies) and on every shell script it ships (by a `.sh` or `.bash` name, or an `sh`, `bash`, `dash`, `zsh` or `ksh` shebang). `install.sh` and `uninstall.sh`, which Volumio runs with `sh`, get every shell rule and ShellCheck; any other script gets the rules on what it can do to the device: `G2.shell.package-manager`, `G2.shell.sudoers` and `G2.shell.download`. G2 reads one list of files for all its checks (`src/ships.js`).
 
 | Rule | Checks |
 | --- | --- |

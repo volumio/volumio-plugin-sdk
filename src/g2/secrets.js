@@ -1,9 +1,9 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NOT_SHIPPED } from '../ships.js';
+import { scanned, scannedFiles } from '../ships.js';
 import { severityFor } from '../severity.js';
 
 // Credentials with a recognisable shape. Anything shipped in a plugin is public, whatever the repository's visibility.
@@ -15,9 +15,6 @@ const PATTERNS = [
   { name: 'a Google API key', test: /\bAIza[0-9A-Za-z_-]{35}/ },
   { name: 'a Stripe live key', test: /\b[rs]k_live_[0-9A-Za-z]{20,}/ },
 ];
-const SKIPPED_DIRS = new Set(['node_modules', '.git']);
-// What package ships: check and package then report the same secrets.
-const ships = (rel) => !NOT_SHIPPED.has(rel.split('/')[0]) && !rel.split('/').some((part) => SKIPPED_DIRS.has(part));
 // ponytail: larger files are skipped, not streamed; stream them if a plugin ever ships one.
 const MAX_BYTES = 10 * 1024 * 1024;
 const FIX = 'Remove it and revoke it: it is already public. Read secrets from the plugin settings or the device at runtime';
@@ -25,19 +22,9 @@ const FIX = 'Remove it and revoke it: it is already public. Read secrets from th
 export const GITLEAKS_VERSION = '8.30.1';
 const GITLEAKS_CONFIG = fileURLToPath(new URL('./gitleaks.toml', import.meta.url));
 
-const files = (root, rel = '') =>
-  readdirSync(join(root, rel), { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap((e) => {
-      const path = rel ? `${rel}/${e.name}` : e.name;
-      if (!ships(path)) return [];
-      if (e.isDirectory()) return files(root, path);
-      return e.isFile() ? [path] : [];
-    });
-
 /** Credentials in the plugin's own files. The finding names the kind of secret, never the secret. */
 const patternFindings = (dir) =>
-  files(dir).flatMap((file) => {
+  scannedFiles(dir).flatMap((file) => {
     if (statSync(join(dir, file)).size > MAX_BYTES) return [];
     const bytes = readFileSync(join(dir, file));
     if (bytes.includes(0)) return [];
@@ -61,7 +48,7 @@ const gitleaksFindings = (dir) => {
   const work = mkdtempSync(join(tmpdir(), 'g2gl-'));
   try {
     const copy = join(work, 'plugin');
-    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (ships(relative(dir, p)) && basename(p) !== '.gitleaksignore') });
+    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (scanned(relative(dir, p)) && basename(p) !== '.gitleaksignore') });
     const report = join(work, 'report.json');
     const run = spawnSync('gitleaks', ['dir', copy, '--config', GITLEAKS_CONFIG, '--gitleaks-ignore-path', work,
       '--ignore-gitleaks-allow', '--redact', '--no-banner', '--max-target-megabytes', '10', '--exit-code', '0',

@@ -1,8 +1,8 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { Linter } from 'eslint';
 import { rule } from './rule.js';
-import { NOT_SHIPPED } from '../ships.js';
+import { scannedFiles } from '../ships.js';
 import { severityFor } from '../severity.js';
 
 const FIXES = {
@@ -50,16 +50,8 @@ export function lintSource(code, file) {
   });
 }
 
-// The files package ships, without dependencies: npm audit and the licence check read those.
-const sourceFiles = (root, rel = '') =>
-  readdirSync(join(root, rel), { withFileTypes: true }).flatMap((entry) => {
-    const path = rel ? `${rel}/${entry.name}` : entry.name;
-    if (entry.name === 'node_modules' || (!rel && NOT_SHIPPED.has(entry.name))) return [];
-    if (entry.isDirectory()) return sourceFiles(root, path);
-    return JS.has(extname(entry.name)) ? [path] : [];
-  });
 
 /** G2 JavaScript checks on every JavaScript file of a plugin that ships, dependencies excluded. */
 export function lintDir(dir) {
-  return sourceFiles(dir).flatMap((file) => lintSource(readFileSync(join(dir, file), 'utf8'), file));
+  return scannedFiles(dir).filter((file) => JS.has(extname(file))).flatMap((file) => lintSource(readFileSync(join(dir, file), 'utf8'), file));
 }
