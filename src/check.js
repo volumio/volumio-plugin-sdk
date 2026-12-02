@@ -127,7 +127,7 @@ export function check(dir, { functions = REGISTRY, built = false, baseline = BAS
       ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
       ...fileFindings(dir, loaded),
     ], known(g1Baseline)),
-    ...g2(dir, { id: published ? id : undefined, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
+    ...g2(dir, { id: published ? id : undefined, main: loaded.pkg.main, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }, baseline),
     ...(loaded.todo.length
       ? [{ rule: 'G1.manifest-fields', severity: 'todo', message: `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}` }]
       : []),

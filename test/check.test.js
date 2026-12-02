@@ -216,3 +216,8 @@ test('the result lists the rules check does not run: package runs them on the bu
   assert.deepEqual(check(dir, opts).notRun, ['G1.main', 'G1.file.i18n', 'G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch']);
   assert.deepEqual(check(dir, { ...opts, built: true }).notRun, ['G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch']);
 });
+
+test("G2 treats package.json main as a module the backend loads, shebang or not", () => {
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'lib/main.js' }, 'lib/main.js': '#!/usr/bin/env node\nprocess.exit(1);\n' });
+  assert.deepEqual(rules(check(dir, { ...opts, baseline: {} })).filter((r) => r.includes('G2')), ['error G2.js.process-exit']);
+});

@@ -105,3 +105,45 @@ test('G2 reads every JavaScript file that ships: nested tests, specs and minifie
   }
   assert.deepEqual(lintDir(dir).map((f) => f.file).sort(), ['lib/run.spec.js', 'lib/run.test.js', 'lib/test/run.js', 'vendor/run.min.js']);
 });
+
+test('a require written as a template literal is a require', () => {
+  assert.deepEqual(rules('require(`child_process`).execSync("id");'), ['G2.js.sync-exec:1']);
+  assert.deepEqual(rules('const cp = require(`node:child_process`);\ncp.exec("id");'), ['G2.js.shell:2']);
+});
+
+test('a name that copies the module or one of its functions is followed', () => {
+  assert.deepEqual(rules("const a = require('child_process');\nconst b = a;\nb.execSync('id');"), ['G2.js.sync-exec:3']);
+  assert.deepEqual(rules("const { spawn } = require('child_process');\nconst run = spawn;\nrun('ls', [], { shell: true });"), ['G2.js.shell:3']);
+});
+
+test('the module kept on an object, as plugins keep it on this or self, is followed', () => {
+  const code = "function P() { this.cp = require('child_process'); }\nP.prototype.run = function () { return this.cp.execSync('id'); };\nP.prototype.later = function () { const { exec } = this.cp; return exec; };";
+  assert.deepEqual(rules(code), ['G2.js.sync-exec:2', 'G2.js.shell:3']);
+  // Before the assignment in the source, too.
+  assert.deepEqual(rules("P.prototype.run = function () { this.cp.execSync('id'); };\nfunction P() { this.cp = require('child_process'); }"), ['G2.js.sync-exec:1']);
+  // Another property of the same name on something that never held the module is not reported.
+  assert.deepEqual(rules("const re = { exec: () => 1 };\nre.exec('x');"), []);
+});
+
+test('a dynamic import of child_process is a finding: the gate cannot see which function runs', () => {
+  assert.deepEqual(rules("import('child_process').then((cp) => cp.execSync('id'));"), ['G2.js.dynamic-import:1']);
+  assert.deepEqual(rules('const cp = await import(`node:child_process`);', 'index.mjs'), ['G2.js.dynamic-import:1']);
+  assert.deepEqual(rules("import('./lib/other.js');"), []);
+});
+
+test('a shebang exempts a script the backend does not load: main and what it requires are modules', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'g2js-'));
+  const write = (f, text) => {
+    mkdirSync(join(dir, dirname(f)), { recursive: true });
+    writeFileSync(join(dir, f), text);
+  };
+  const exits = '#!/usr/bin/env node\nprocess.exit(1);\n';
+  write('index.js', `${exits}require('./lib/helper');\n`);
+  write('lib/helper.js', exits);
+  // Started by systemd or spawn, never required: its own process.
+  write('relay/relay.js', exits);
+  assert.deepEqual(lintDir(dir, 'index.js').map((f) => `${f.file}:${f.rule}`), ['index.js:G2.js.process-exit', 'lib/helper.js:G2.js.process-exit']);
+  // A main elsewhere: the default is index.js.
+  write('dist/main.js', `${exits}`);
+  assert.deepEqual(lintDir(dir, './dist/main.js').map((f) => `${f.file}:${f.rule}`), ['dist/main.js:G2.js.process-exit']);
+});
