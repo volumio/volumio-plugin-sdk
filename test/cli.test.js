@@ -26,6 +26,6 @@ test('check says how many errors and warnings it found, and which tools did not 
   // Only node on the PATH: neither ShellCheck nor gitleaks.
   const run = cli(['check', dir], { PATH: dirname(process.execPath) });
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout.split('\n')[0], '✔ my_radio (v2): no errors, no warnings');
+  assert.equal(run.stdout.split('\n')[0], '✔ my_radio: no errors, no warnings');
   assert.match(run.stdout, /Not checked here: ShellCheck and gitleaks are not installed/);
 });
