@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { severityFor } from '../severity.js';
 import { scannedFiles } from '../ships.js';
+import { lineSudoStdin, SUDO_STDIN_FIX } from './sudo.js';
 
 // errexit holds from the first command on, and nothing turns it off.
 const SET_E = /^set\s+(?:-\S+\s+)*(-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/;
@@ -42,6 +43,7 @@ const LINE_RULES = [
     rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, uninstallTest: /(>|\b(?:tee|cp|mv|install|ln)\b[^;&|]*)\s*["']?\/etc\/sudoers/,
     message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead',
   },
+  { rule: 'G2.shell.sudo-stdin', test: { test: lineSudoStdin }, message: '{file} gives sudo a password on stdin', fix: SUDO_STDIN_FIX },
 ];
 
 // The system's package tools, allow-listed: install.sh may update APT and install the packages system.apt declares,
@@ -228,7 +230,7 @@ const commandsOf = (command) => (command.match(PIECES) ?? []).map((p) => (PRINTS
 // The two scripts Volumio runs with sh at install and uninstall.
 const RUN_BY_VOLUMIO = ['install.sh', 'uninstall.sh'];
 // What any other shell script that ships is checked for: what it can do to the device, not how it is written.
-const SECURITY = new Set(['G2.shell.package-manager', 'G2.shell.sudoers', 'G2.shell.download']);
+const SECURITY = new Set(['G2.shell.package-manager', 'G2.shell.sudoers', 'G2.shell.download', 'G2.shell.sudo-stdin']);
 
 /**
  * G2 rules on the text of a shell script: all of them on install.sh and uninstall.sh, the security ones on any other.

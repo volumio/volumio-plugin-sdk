@@ -222,3 +222,21 @@ test('every shell script that ships gets the security rules; only install.sh and
     'scripts/setup.sh:G2.shell.download:5',
   ]);
 });
+
+test('sudo with the password on stdin: -S, --stdin and combined flags', () => {
+  assert.deepEqual(rules(safe('echo "$PW" | sudo -S ls')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(rules(safe('sudo -kS ls < pw')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(rules(safe('sudo -u volumio --stdin ls < pw')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(shellFindings(safe('echo x | sudo -S rm y'), 'uninstall.sh').map((f) => f.rule), ['G2.shell.sudo-stdin']);
+});
+
+test('sudo without -S is fine, and a -S of the command it runs is not sudo\'s', () => {
+  assert.deepEqual(rules(safe('sudo ls\nsudo -n ls\nsudo sort -S 1G f\necho "sudo -S is bad"')), []);
+});
+
+test('sudo -S in a helper script that ships is caught', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sudo-'));
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'run.sh'), '#!/bin/sh\necho pw | sudo -S ls\n');
+  assert.deepEqual(shellDir(dir, []).map((f) => `${f.rule}:${f.file}:${f.line}`), ['G2.shell.sudo-stdin:bin/run.sh:2']);
+});

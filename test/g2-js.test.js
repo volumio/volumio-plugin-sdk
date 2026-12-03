@@ -147,3 +147,50 @@ test('a shebang exempts a script the backend does not load: main and what it req
   write('dist/main.js', `${exits}`);
   assert.deepEqual(lintDir(dir, './dist/main.js').map((f) => `${f.file}:${f.rule}`), ['dist/main.js:G2.js.process-exit']);
 });
+
+test('sudo -S through child_process is caught, in any flag form', () => {
+  const spawn = "const { spawn } = require('child_process');\n";
+  assert.deepEqual(rules(`${spawn}spawn('sudo', ['-S', 'ls']);`), ['G2.shell.sudo-stdin:2']);
+  assert.deepEqual(rules(`${spawn}spawn('sudo', ['-kS', 'ls']);`), ['G2.shell.sudo-stdin:2']);
+  assert.deepEqual(rules(`${spawn}spawn('/usr/bin/sudo', ['-u', 'volumio', '--stdin', 'ls']);`), ['G2.shell.sudo-stdin:2']);
+  assert.deepEqual(rules("const cp = require('child_process');\ncp.execFile('sudo', ['-S', 'ls']);"), ['G2.shell.sudo-stdin:2']);
+});
+
+test('sudo without -S, or a -S that belongs to the command, is fine', () => {
+  const spawn = "const { spawn } = require('child_process');\n";
+  assert.deepEqual(rules(`${spawn}spawn('sudo', ['-n', 'ls']);`), []);
+  assert.deepEqual(rules(`${spawn}spawn('sudo', ['sort', '-S', '1G']);`), []);
+  assert.deepEqual(rules(`${spawn}spawn('ls', ['-S']);`), []);
+});
+
+test('a password echoed into sudo -S in an exec string is caught', () => {
+  const found = rules("const cp = require('child_process');\ncp.execFile('sh', ['-c', 'echo x | sudo -S ls']);\ncp.exec('echo x | sudo -S ls');");
+  assert.ok(found.includes('G2.shell.sudo-stdin:2') && found.includes('G2.shell.sudo-stdin:3'));
+});
+
+test('requiring Volumio code is caught; v-conf, relative and package modules are not', () => {
+  assert.deepEqual(rules("const a = require('/volumio/app/plugins/x');\nconst b = require('/volumio/node_modules/v-conf');"), ['G2.js.volumio-require:1']);
+  assert.deepEqual(rules("require('./lib');\nrequire('fs-extra');\nrequire('/volumio/node_modules/v-conf');"), []);
+  assert.deepEqual(rules("require(`/volumio/app/x`);"), ['G2.js.volumio-require:1']);
+  assert.deepEqual(rules("const base = '/volumio/app';\nrequire(`${base}/y`);"), ['G2.js.volumio-require:2']);
+  assert.deepEqual(rules("require(`${process.env.X}/volumio/y`);\nrequire(name);"), []);
+});
+
+test('import, import() and export from of Volumio code are caught', () => {
+  const code = "import a from '/volumio/app/x.js';\nconst b = await import('/volumio/app/y.js');\nexport * from '/volumio/app/z.js';\nimport c from '/volumio/node_modules/v-conf';";
+  assert.deepEqual(rules(code, 'index.mjs'), ['G2.js.volumio-require:1', 'G2.js.volumio-require:2', 'G2.js.volumio-require:3']);
+});
+
+test('an async method Volumio calls is caught, in a prototype assignment or a class', () => {
+  const code = [
+    'Plugin.prototype.onStart = async function () {};',
+    'Plugin.prototype.getUIConfig = async () => ({});',
+    'class P {\n  async onStop() {}\n  async handleBrowseUri(uri) {}\n}',
+  ].join('\n');
+  assert.deepEqual(rules(code), ['G2.js.async-method:1', 'G2.js.async-method:2', 'G2.js.async-method:4', 'G2.js.async-method:5']);
+});
+
+test('an async helper, a sync lifecycle method and a non-async prototype method are fine', () => {
+  const code = 'class P {\n  async fetchAll() {}\n  onStart() {}\n}\nP.prototype.helper = async function () {};\nP.prototype.onStop = function () {};';
+  assert.deepEqual(rules(code), []);
+});

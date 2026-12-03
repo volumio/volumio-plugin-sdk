@@ -3,6 +3,7 @@ import { extname, join, posix } from 'node:path';
 import { Linter } from 'eslint';
 import { rule, staticString } from './rule.js';
 import { scannedFiles } from '../ships.js';
+import { SUDO_STDIN_FIX } from './sudo.js';
 import { severityFor } from '../severity.js';
 
 const FIXES = {
@@ -13,6 +14,9 @@ const FIXES = {
   'G2.js.command-router-override': 'Ask for a capability instead of replacing a core method',
   'G2.js.console-log': 'Log through this.logger',
   'G2.js.parse': 'Fix the syntax error',
+  'G2.shell.sudo-stdin': SUDO_STDIN_FIX,
+  'G2.js.volumio-require': 'Use what the plugin context gives you (this.commandRouter, this.context) and ship your own modules; v-conf is the one module of Volumio you may load',
+  'G2.js.async-method': 'Return a kew promise (libQ.defer()) instead of declaring the method async',
   'G2.js.dynamic-import': 'Use require or a static import, so the gate sees which function runs',
 };
 
