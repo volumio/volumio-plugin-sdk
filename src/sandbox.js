@@ -1,5 +1,5 @@
 // The G4 and G5 sandbox: boots a Volumio release in a container (the image scripts/sandbox-image.sh
-// builds), installs a plugin package through the backend as the web UI's upload does, starts it,
+// builds, published on GHCR), installs a plugin package through the backend as the web UI's upload does, starts it,
 // and hands what changed to g4(). Then cuts the network while it runs, stops it and starts it again
 // with the network still cut, for g5(); then uninstalls it, for g4Uninstall().
 // Needs Docker, and Node 22 for the socket to the backend.
@@ -28,8 +28,14 @@ export const sandboxArchOf = (zip) => {
   if (!PLATFORMS[arch]) throw new Error(`No sandbox for ${arch}: there is one for ${SANDBOX_ARCHES.join(' and ')}`);
   return arch;
 };
-/** The image scripts/sandbox-image.sh builds for arch. */
-export const sandboxImage = (arch = ARCH) => `volumio-sandbox:${SANDBOX_VERSION}-${arch}`;
+// scripts/sandbox-image.sh builds them and .github/workflows/sandbox-image.yml publishes them from
+// main. Pin only a digest a run on main printed. Docker pulls the image on first use.
+const IMAGES = {
+  armhf: 'ghcr.io/volumio/volumio-sandbox:4.245-armhf@sha256:7831e74d82fccf9143a1d162884aaea43d65f532fc0450ddf96c0fb3161b94f2',
+  amd64: 'ghcr.io/volumio/volumio-sandbox:4.245-amd64@sha256:90d4f459bf47b023f40449e884d1064eac1f089907b07dae7fd4aab360c42039',
+};
+/** The published sandbox image for arch, pinned by digest. */
+export const sandboxImage = (arch = ARCH) => IMAGES[arch];
 
 // Watches the traffic of the sandbox, sharing its network. Multi-arch and pinned: it runs on the
 // host's own architecture, whatever the sandbox's.

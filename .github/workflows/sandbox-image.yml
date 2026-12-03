@@ -1,11 +1,12 @@
 # Publishes the sandbox images that src/sandbox.js pins by digest: the Volumio release that
 # scripts/sandbox-image.sh pins, one tag per architecture, ghcr.io/volumio/volumio-sandbox:<version>-<arch>.
-# It runs from any branch that changes the script, so a pull request can pin what it published:
-# a later push to the same tag never changes what a digest names.
+# It runs only on main: a digest is pinned only when a run on main printed it, so every pinned image
+# was built from reviewed code. A version bump takes two pull requests: the script, then the pin.
 name: Publish sandbox image
 
 on:
   push:
+    branches: [main]
     paths:
       - scripts/sandbox-image.sh
       - scripts/publish-sandbox-image.sh

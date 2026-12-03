@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SANDBOX_ARCHES, SANDBOX_VERSION } from '../src/sandbox.js';
+import { SANDBOX_ARCHES, SANDBOX_VERSION, sandboxImage } from '../src/sandbox.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -35,4 +35,14 @@ test('the sandbox image pins the Volumio release of each architecture and the to
     assert.ok(block.match(/url=(\S+)/)?.[1].includes(`/${version}/`), `${arch}: URL matches VOLUMIO_VERSION`);
     assert.match(block, /sha256=[0-9a-f]{64}/, `${arch}: sha256 pinned`);
   }
+});
+
+test('the sandbox runs the published image of its release, pinned by digest', () => {
+  for (const arch of SANDBOX_ARCHES) {
+    assert.match(sandboxImage(arch), new RegExp(`^ghcr\\.io/volumio/volumio-sandbox:${SANDBOX_VERSION.replace('.', '\\.')}-${arch}@sha256:[0-9a-f]{64}$`));
+  }
+});
+
+test('the sandbox image is published only from main', () => {
+  assert.match(read('.github/workflows/sandbox-image.yml'), /push:\n\s+branches: \[main\]/);
 });

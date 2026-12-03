@@ -132,13 +132,13 @@ What Volumio itself does meanwhile is left out: the sandbox first runs the hello
 
 G4 and G5 measure honest plugins: the plugin is root in the sandbox and could hide what it does. G2 and review stand against the others. `network` is checked from the install to 15 seconds after the start: a host contacted later is reviewed, not proven.
 
-Build an image once per architecture with Docker; it needs about 15 GB free on Docker's disk. It is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in the script): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container:
+The sandbox is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in `scripts/sandbox-image.sh`): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container. Volumio publishes it on GHCR, `ghcr.io/volumio/volumio-sandbox:<version>-<arch>`, and the CLI runs it pinned by digest: Docker pulls it on first use.
 
 ```bash
-scripts/sandbox-image.sh armhf   # tag volumio-sandbox:<version>-armhf
-scripts/sandbox-image.sh amd64   # tag volumio-sandbox:<version>-amd64
 volumio-plugin sandbox <zip> [--json]
 ```
+
+The image is published only from `main`, by `.github/workflows/sandbox-image.yml`, and a digest is pinned in `src/sandbox.js` only when a run on `main` printed it. A new Volumio release therefore takes two pull requests: one changes the script, the next pins what `main` published. `scripts/sandbox-image.sh armhf|amd64` builds the same image locally, with about 15 GB free on Docker's disk.
 
 The zip runs in the sandbox of the architecture it was built for (`<id>-<version>-<arch>.zip`). There is none for arm64. armhf runs natively on 64-bit ARM Linux, GitHub's `ubuntu-24.04-arm` runners included, and amd64 on x86-64. Other computers emulate them: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does. A job that runs the sandbox on other people's plugins holds no secret and no `id-token`; packaging and attesting belong in another job.
 
