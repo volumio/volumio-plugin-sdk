@@ -50,3 +50,9 @@ test('the sandbox image is published only from main', () => {
   assert.match(workflow, /push:\n\s+branches: \[main\]/);
   assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/, 'workflow_dispatch from a branch publishes nothing');
 });
+
+test('no step hides a failing command inside echo', () => {
+  for (const file of ['build.yml', 'sandbox-image.yml', 'ci.yml']) {
+    assert.doesNotMatch(read(`.github/workflows/${file}`), /echo "[^"\n]*\$\(/, file);
+  }
+});

@@ -109,15 +109,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ inputs.artifact }}-*-build
           path: builds
+      # Two lines: inside echo, a failing node would leave the output empty and the step green.
       - id: sums
         env:
           ARTIFACT: ${{ inputs.artifact }}
           ARCHES: ${{ needs.plan.outputs.arch }}
-        run: echo "sums=$(node sdk/scripts/provenance.js sums builds "$ARTIFACT" "$ARCHES")" >> "$GITHUB_OUTPUT"
+        run: |
+          sums=$(node sdk/scripts/provenance.js sums builds "$ARTIFACT" "$ARCHES")
+          echo "sums=$sums" >> "$GITHUB_OUTPUT"
 
   # G4 and G5: the package in a Volumio release booted in a container (README, "G4 and G5: sandbox").
   sandbox:
