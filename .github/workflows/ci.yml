@@ -23,4 +23,3 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       path: examples/hello
-      sdk-ref: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -5,10 +5,12 @@ import { SANDBOX_ARCHES, SANDBOX_VERSION, sandboxImage } from '../src/sandbox.js
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('the reusable workflow builds with the SDK of its own release', () => {
-  const { version } = JSON.parse(read('package.json'));
-  const sdkRef = read('.github/workflows/build.yml').match(/sdk-ref:\n(?:\s+\w+:.*\n)*?\s+default:\s*(\S+)/)?.[1];
-  assert.equal(sdkRef, `v${version}`);
+test('the reusable workflow builds with the SDK of its own commit, which no caller can choose', () => {
+  const workflow = read('.github/workflows/build.yml');
+  assert.doesNotMatch(workflow, /sdk-ref/);
+  const refs = [...workflow.matchAll(/repository: volumio\/volumio-plugin-sdk\n(?:\s+#.*\n)*\s+ref: (.+)/g)].map((m) => m[1]);
+  assert.equal(refs.length, 4);
+  assert.ok(refs.every((ref) => ref.startsWith('${{ job.workflow_sha ||')), refs.join(', '));
 });
 
 // Every remote `uses:` value, quoted or not, that is not pinned to a commit; local ./ workflows are exempt.

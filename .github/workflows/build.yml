@@ -12,10 +12,6 @@ on:
         description: Plugin folder inside the repository
         type: string
         default: .
-      sdk-ref:
-        description: volumio-plugin-sdk ref whose CLI builds the plugin; defaults to this release
-        type: string
-        default: v0.3.10
       report-only:
         description: Report gate errors without failing the build (a build that cannot run still fails)
         type: boolean
@@ -42,7 +38,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -78,7 +76,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
           persist-credentials: false
       - if: matrix.arch != 'amd64'
@@ -117,7 +117,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -149,7 +151,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
