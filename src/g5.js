@@ -12,6 +12,7 @@ export const LIMITS = { start: 30, stop: 10 };
  *   leftovers: string[],       command lines still running after the stop that did not run before the start
  *   startedOffline?: boolean,  whether it started with the network cut; none when that was not tried
  *   broken?: string,           why the run could not go on, when it could not
+ *   started?: boolean,         false when the plugin never started: only crashes are judged then
  * }} Faults
  */
 
@@ -24,8 +25,13 @@ export function g5(faults, { baseline } = {}) {
   const finding = (rule, message, fix) => ({ rule, severity: 'error', message, fix });
   const leftovers = faults.leftovers.filter((p) => !(baseline?.leftovers ?? []).includes(p));
   const stop = faults.stopSeconds;
+  const crash = faults.restarts > (baseline?.restarts ?? 0);
+  if (faults.started === false) {
+    return crash ? [finding('G5.crash', 'Volumio\'s backend restarted or died while the plugin was starting',
+      'Catch every error in onStart: an exception or a rejected promise must not reach the backend')] : [];
+  }
   return [
-    ...(faults.restarts > (baseline?.restarts ?? 0)
+    ...(crash
       ? [finding('G5.crash', `Volumio's backend restarted or died while the plugin ran${faults.broken ? `: ${faults.broken}` : ''}`,
         'Catch every error in the plugin: an exception or a rejected promise must not reach the backend')]
       : faults.broken ? [finding('G5.crash', `the fault run could not finish: ${faults.broken}`, 'Run volumio-plugin deploy on a device and read the log')] : []),

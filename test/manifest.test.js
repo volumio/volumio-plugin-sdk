@@ -59,3 +59,14 @@ test('rejects a boot priority outside 1-100', () => {
 test('rejects unknown top-level keys', () => {
   assert.deepEqual(paths(validateManifest({ ...draft(), prettyName: 'Radio Paradise' })), ['/prettyName']);
 });
+
+test('accepts the hardware a plugin needs, from a closed list', () => {
+  assert.deepEqual(validateManifest({ ...draft(), hardware: ['gpio', 'display', 'board'] }), []);
+  assert.deepEqual(paths(validateManifest({ ...draft(), hardware: ['laser'] })), ['/hardware/0']);
+});
+
+test('accepts every systemd unit type in system.services', () => {
+  const system = { ...draft().system, services: ['data.mount', 'watch.path', 'x.timer', 'y.socket', 'z.service', 'w.target'] };
+  assert.deepEqual(validateManifest({ ...draft(), system }), []);
+  assert.deepEqual(paths(validateManifest({ ...draft(), system: { ...system, services: ['x.conf'] } })), ['/system/services/0']);
+});

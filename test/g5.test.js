@@ -34,6 +34,11 @@ test('a run that broke is reported once, without a stop finding of its own', () 
   assert.deepEqual(rules(g5({ restarts: 0, leftovers: [], broken: 'socket closed' })), ['G5.crash error']);
 });
 
+test('a plugin that never started is judged for crashes only', () => {
+  assert.deepEqual(rules(g5({ restarts: 1, leftovers: [], started: false })), ['G5.crash error']);
+  assert.deepEqual(g5({ restarts: 0, leftovers: [], started: false }), []);
+});
+
 test('every finding is an error', () => {
   const findings = g5({ restarts: 1, stopSeconds: LIMITS.stop + 1, leftovers: ['sleep 600'], startedOffline: false });
   assert.deepEqual(rules(findings), ['G5.crash error', 'G5.stop error', 'G5.leftover error', 'G5.offline error']);
