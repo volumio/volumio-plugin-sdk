@@ -218,10 +218,19 @@ test('uninstall must take away the files and units the install added; packages s
     changes: parseDiff('C /opt\nA /opt/x\nA /opt/x/a\nC /etc/systemd/system\nA /etc/systemd/system/x.service\nC /usr/bin\nA /usr/bin/jq\nC /etc/passwd'),
   };
   assert.deepEqual(rules(g4Uninstall(manifest, run, after)), [
-    'G4.uninstall leaves /opt/x', 'G4.uninstall leaves /etc/systemd/system/x.service',
+    'G4.uninstall leaves /etc/systemd/system/x.service', 'G4.uninstall leaves /opt/x',
   ]);
   assert.deepEqual(rules(g4Uninstall(manifest, run, { ...after, error: 'timed out' })), ['G4.uninstall Volumio could not uninstall it: timed out']);
   assert.deepEqual(g4Uninstall(manifest, run, { changes: [] }), []);
+});
+
+test('uninstall findings come in path order, whatever order docker diff lists the changes in', () => {
+  const lines = ['A /etc/sudoers.d/x', 'A /etc/systemd/system/x.service'];
+  const judge = (order) => {
+    const changes = parseDiff(order.join('\n'));
+    return rules(g4Uninstall(manifest, { ...empty, changes }, { changes }));
+  };
+  assert.deepEqual(judge([...lines].reverse()), judge(lines));
 });
 
 test('the category folders Volumio keeps after an uninstall are not the plugin\'s', () => {

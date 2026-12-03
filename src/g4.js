@@ -229,5 +229,6 @@ export function g4Uninstall(manifest, run, after, { baseline } = {}) {
   // Volumio keeps the category folders (/data/plugins/<type>) the install created on the way.
   const volumios = (c) => underAny(c.path, own) || (c.kind === 'A' && own.some((root) => under(root, c.path)));
   const kept = pluginChanges(manifest, run, baseline).filter((c) => !volumios(c) && left.includes(`${c.kind} ${c.path}`));
-  return topmost(kept).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path));
+  // docker diff lists changes in no fixed order: sort, so two runs report alike.
+  return topmost(kept).sort((a, b) => a.path.localeCompare(b.path)).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path));
 }
