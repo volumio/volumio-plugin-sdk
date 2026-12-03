@@ -95,19 +95,37 @@ test('what the sandbox does without the plugin is not the plugin, when the conte
 test('account files are judged by their entries, not by the file', () => {
   const changes = parseDiff('C /etc\nC /etc/passwd\nC /etc/passwd-\nC /etc/shadow\nC /etc/group\nA /etc/.pwd.lock');
   const accounts = [
-    { file: '/etc/passwd', added: ['mpd2'], changed: ['root'], removed: [] },
-    { file: '/etc/shadow', added: ['mpd2'], changed: [], removed: [] },
+    { file: '/etc/passwd', added: [{ name: 'mpd2', id: 999, shell: '/usr/sbin/nologin' }], changed: ['root'], removed: [] },
+    { file: '/etc/shadow', added: [{ name: 'mpd2' }], changed: [], removed: [] },
     { file: '/etc/group', added: [], changed: ['gpio'], removed: ['games'] },
   ];
   assert.deepEqual(rules(g4(manifest, { ...empty, changes, accounts, packages: ['jq'], packageFiles: ['/usr/bin/jq'] })), [
     'G4.write changes root in /etc/passwd', 'G4.write changes gpio in /etc/group', 'G4.write removes games from /etc/group',
   ]);
   assert.deepEqual(rules(g4(manifest, { ...empty, changes, accounts })), [
-    'G4.write adds mpd2 to /etc/passwd', 'G4.write changes root in /etc/passwd', 'G4.write adds mpd2 to /etc/shadow',
+    'G4.write adds mpd2 (uid 999, shell /usr/sbin/nologin) to /etc/passwd', 'G4.write changes root in /etc/passwd', 'G4.write adds mpd2 to /etc/shadow',
     'G4.write changes gpio in /etc/group', 'G4.write removes games from /etc/group',
   ]);
   const declared = { ...manifest, system: { writes: ['/etc/passwd', '/etc/group'] } };
   assert.deepEqual(rules(g4(declared, { ...empty, changes, accounts, packageFiles: ['/usr/bin/jq'] })), []);
+});
+
+test('while dpkg runs, only an account in the system range (100 to 999) is the package\'s', () => {
+  const changes = parseDiff('C /etc\nC /etc/passwd\nC /etc/shadow\nC /etc/group\nC /etc/gshadow');
+  const accounts = [
+    { file: '/etc/passwd', changed: [], removed: [], added: [
+      { name: 'messagebus', id: 100, shell: '/usr/sbin/nologin' }, { name: 'avahi', id: 999, shell: '/usr/sbin/nologin' },
+      { name: 'toor', id: 0, shell: '/bin/bash' }, { name: 'guest', id: 1000, shell: '/bin/bash' },
+    ] },
+    { file: '/etc/shadow', changed: [], removed: [], added: ['messagebus', 'avahi', 'toor', 'guest'].map((name) => ({ name })) },
+    { file: '/etc/group', changed: [], removed: [], added: [{ name: 'avahi', id: 999 }, { name: 'wheel2', id: 1001 }] },
+    { file: '/etc/gshadow', changed: [], removed: [], added: [{ name: 'avahi' }, { name: 'wheel2' }] },
+  ];
+  assert.deepEqual(rules(g4(manifest, { ...empty, changes, accounts, packages: ['jq'], packageFiles: ['/usr/bin/jq'] })), [
+    'G4.write adds toor (uid 0, shell /bin/bash) to /etc/passwd', 'G4.write adds guest (uid 1000, shell /bin/bash) to /etc/passwd',
+    'G4.write adds toor to /etc/shadow', 'G4.write adds guest to /etc/shadow',
+    'G4.write adds wheel2 (gid 1001) to /etc/group', 'G4.write adds wheel2 to /etc/gshadow',
+  ]);
 });
 
 test('an alternative is the package\'s only in auto mode and pointing into a package of the run', () => {
@@ -194,7 +212,10 @@ test('pluginsJsonChanges lists the entries added, changed or removed', () => {
 test('accountChanges compares entries by their first field', () => {
   const before = 'root:x:0:0::/root:/bin/bash\ngames:x:5:60::/usr/games:/usr/sbin/nologin\nvolumio:x:1000:1000::/home/volumio:/bin/bash\n';
   const after = 'root:x:0:0::/root:/bin/sh\nvolumio:x:1000:1000::/home/volumio:/bin/bash\nmpd2:x:999:999::/nonexistent:/usr/sbin/nologin\n';
-  assert.deepEqual(accountChanges('/etc/passwd', before, after), { file: '/etc/passwd', added: ['mpd2'], changed: ['root'], removed: ['games'] });
+  assert.deepEqual(accountChanges('/etc/passwd', before, after),
+    { file: '/etc/passwd', added: [{ name: 'mpd2', id: 999, shell: '/usr/sbin/nologin' }], changed: ['root'], removed: ['games'] });
+  assert.deepEqual(accountChanges('/etc/group', 'gpio:x:997:\n', 'gpio:x:997:\nmpd2:x:999:\n').added, [{ name: 'mpd2', id: 999 }]);
+  assert.deepEqual(accountChanges('/etc/shadow', '', 'mpd2:!:20000::::::\n').added, [{ name: 'mpd2' }]);
 });
 
 test('dpkgWindows reads the runs of dpkg from its log, in seconds since the epoch', () => {

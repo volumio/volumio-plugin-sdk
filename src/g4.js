@@ -3,7 +3,8 @@
 
 /**
  * @typedef {{ kind: 'A' | 'C' | 'D', path: string }} Change   one line of `docker diff`
- * @typedef {{ file: string, added: string[], changed: string[], removed: string[] }} AccountChanges   entries of an account file, by name
+ * @typedef {{ name: string, id?: number, shell?: string }} AccountEntry   an added entry; id: its uid (passwd) or gid (group)
+ * @typedef {{ file: string, added: AccountEntry[], changed: string[], removed: string[] }} AccountChanges   entries of an account file, by name
  * @typedef {{ name: string, target: string, manual: boolean }} Alternative   an update-alternatives selection new or changed since before the install
  * @typedef {{
  *   changes: Change[],
@@ -43,6 +44,13 @@ export const ACCOUNT_FILES = ['passwd', 'shadow', 'group', 'gshadow'].map((f) =>
 // Judged by their entries, not as files: the account files with their backups and lock, the
 // alternatives, and plugins.json.
 const BY_ENTRY = [...ACCOUNT_FILES, ...ACCOUNT_FILES.map((f) => `${f}-`), '/etc/.pwd.lock', '/etc/alternatives', PLUGINS_JSON];
+// The id an entry carries, and the file a shadow entry goes with.
+const ID_OF = { '/etc/passwd': 'uid', '/etc/group': 'gid' };
+const SHADOW_OF = { '/etc/shadow': '/etc/passwd', '/etc/gshadow': '/etc/group' };
+// adduser's range for system users and groups (FIRST_SYSTEM_UID to LAST_SYSTEM_UID): where a package puts its own.
+// ponytail: install.sh can add one there too (useradd -r) while dpkg runs; the range keeps out uid 0 and login users only.
+const FIRST_SYSTEM_ID = 100;
+const LAST_SYSTEM_ID = 999;
 // Hosts the backend calls at random times (updates, telemetry, Volumio's cloud API, TuneIn's
 // directory for its own radio source), and apt's archives: what apt installs is judged by G4.apt.
 const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is', 'prod.vlmapi.io', 'opml.radiotime.com',
@@ -84,9 +92,13 @@ const template = (unit) => unit.replace(/@[^.]*\./, '@.');
 export function accountChanges(file, before, after) {
   const entries = (text) => new Map(text.split('\n').filter(Boolean).map((l) => [l.split(':')[0], l]));
   const [b, a] = [entries(before), entries(after)];
+  const entry = (name) => {
+    const fields = a.get(name).split(':');
+    return { name, ...(ID_OF[file] && { id: Number(fields[2]) }), ...(file === '/etc/passwd' && { shell: fields[6] }) };
+  };
   return {
     file,
-    added: [...a.keys()].filter((n) => !b.has(n)),
+    added: [...a.keys()].filter((n) => !b.has(n)).map(entry),
     changed: [...a.keys()].filter((n) => b.has(n) && b.get(n) !== a.get(n)),
     removed: [...b.keys()].filter((n) => !a.has(n)),
   };
@@ -178,8 +190,15 @@ export function g4(manifest, run, { baseline } = {}) {
     (c.kind === 'A' && [...own, ...ALWAYS, ...writes].some((root) => under(root, c.path)));
   const changed = changes.filter((c) => !newUnit(c) && !allowed(c));
 
+  // While dpkg runs, a package adds its users and groups in the system range; a shadow entry goes with its user or group.
+  const addedTo = (file) => (run.accounts ?? []).find((a) => a.file === file)?.added ?? [];
+  const isSystem = (file, e) => (SHADOW_OF[file]
+    ? addedTo(SHADOW_OF[file]).some((o) => o.name === e.name && isSystem(SHADOW_OF[file], o))
+    : e.id >= FIRST_SYSTEM_ID && e.id <= LAST_SYSTEM_ID);
+  const described = (file, e) => (ID_OF[file] ? ` (${[`${ID_OF[file]} ${e.id}`, e.shell && `shell ${e.shell}`].filter(Boolean).join(', ')})` : '');
   const accountFindings = (run.accounts ?? []).filter((a) => !writes.includes(a.file)).flatMap((a) => [
-    ...(dpkgRan ? [] : a.added.map((n) => finding('G4.write', `adds ${n} to ${a.file}`, 'Add the file to system.writes, or let a declared package add the user', a.file))),
+    ...a.added.filter((e) => !dpkgRan || !isSystem(a.file, e)).map((e) =>
+      finding('G4.write', `adds ${e.name}${described(a.file, e)} to ${a.file}`, 'Add the file to system.writes, or let a declared package add the user', a.file)),
     ...a.changed.map((n) => finding('G4.write', `changes ${n} in ${a.file}`, 'Leave the accounts that ship as they are, or add the file to system.writes', a.file)),
     ...a.removed.map((n) => finding('G4.write', `removes ${n} from ${a.file}`, 'Leave the accounts that ship as they are, or add the file to system.writes', a.file)),
   ]);

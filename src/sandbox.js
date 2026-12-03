@@ -413,6 +413,9 @@ export function mergeBaselines(a, b) {
   };
 }
 
+/** The files the baseline compares by path only: its two runs wrote them differently, or one did not write them. A plugin's change to one goes unseen. */
+export const comparedByPath = (baseline) => Object.keys(baseline.hashes ?? {}).filter((p) => baseline.hashes[p] === null).sort();
+
 /** Every G4 and G5 finding of one run. */
 function findingsOf(manifest, { observation: observed, faults, installError, started, log, uninstalled }, baseline, timeouts) {
   const tail = (text) => lines(text).slice(-LOG_LINES).join('\n');

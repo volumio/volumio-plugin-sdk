@@ -148,6 +148,12 @@ test('two baseline runs merge into one, with a hash only where both wrote the sa
   assert.deepEqual(merged.faults, { restarts: 1, leftovers: ['p'] });
 });
 
+test('the files the baseline compares by path only are listed, sorted', async () => {
+  const { comparedByPath } = await import('../src/sandbox.js');
+  assert.deepEqual(comparedByPath({ hashes: { '/z': null, '/a': '1', '/b': null } }), ['/b', '/z']);
+  assert.deepEqual(comparedByPath({}), []);
+});
+
 test('a package runs in the sandbox of the architecture it was built for', async () => {
   const { sandboxArchOf } = await import('../src/sandbox.js');
   assert.equal(sandboxArchOf('/out/hello-1.0.0-amd64.zip'), 'amd64');
