@@ -70,6 +70,11 @@ docker run --rm -v "$work:/work" -e URL="$url" -e SHA256="$sha256" -e PI_BOOT="$
     # A container has no disks: a mount by UUID fails local-fs.target and sends systemd to
     # emergency mode, so the backend never starts. Keep only the tmpfs and proc lines.
     sed -i -E "/^(UUID|LABEL|PARTUUID|\/dev)/d" rootfs/etc/fstab
+    # The first boot picks one of a dozen backgrounds at random: a run that picks another one than
+    # the baseline would read as the plugin changing the appearance settings. Fix the pick.
+    appearance=rootfs/volumio/app/plugins/miscellanea/appearance/config.json
+    jq ".background_title.value = \"aurora\" | .background_path.value = \"aurora.jpg\"" "$appearance" > appearance.json
+    mv appearance.json "$appearance"
     # udev in a container never sees eth0: without this the boot waits 90 s for it.
     ln -sf /dev/null "rootfs/etc/systemd/system/ifup@eth0.service"' >&2
 
