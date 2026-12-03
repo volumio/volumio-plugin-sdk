@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkSums, fileSums, sandboxFindings, withSandbox } from '../src/provenance.js';
+import { checkBuild, checkSums, fileSums, sandboxFindings, withSandbox } from '../src/provenance.js';
 
 const provenance = {
   id: 'hello',
@@ -45,4 +45,34 @@ test('the build files must be the ones the build job recorded', () => {
   writeFileSync(join(dir, 'a.zip'), 'swapped');
   assert.throws(() => checkSums(dir, sums), /a\.zip/);
   assert.throws(() => checkSums(mkdtempSync(join(tmpdir(), 'provenance-')), {}), /changed/);
+});
+
+test('the build hands over one package for its own architecture, and nothing else', () => {
+  const build = (arch, extra = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'provenance-'));
+    writeFileSync(join(dir, `hello-1.0.0-${arch}.zip`), 'zip');
+    const sha256 = fileSums(dir)[`hello-1.0.0-${arch}.zip`];
+    writeFileSync(join(dir, `hello-1.0.0-${arch}.zip.sha256`), sha256);
+    writeFileSync(join(dir, `hello-1.0.0-${arch}.provenance.json`), JSON.stringify({ id: 'hello', arch, sha256, gates: { findings: [] }, ...extra }));
+    return dir;
+  };
+  const ok = build('amd64');
+  assert.equal(checkBuild(ok, fileSums(ok), 'amd64').provenance.id, 'hello');
+  const lying = build('amd64', { arch: 'arm64' });
+  assert.throws(() => checkBuild(lying, fileSums(lying), 'amd64'), /for arm64, not amd64/);
+  const otherZip = build('amd64', { sha256: 'other' });
+  assert.throws(() => checkBuild(otherZip, fileSums(otherZip), 'amd64'), /another zip/);
+  const extra = build('amd64');
+  writeFileSync(join(extra, 'second.zip'), 'zip');
+  assert.throws(() => checkBuild(extra, fileSums(extra), 'amd64'), /not one amd64 package/);
+  const linked = build('amd64');
+  symlinkSync('/dev/zero', join(linked, 'z'));
+  assert.throws(() => checkBuild(linked, {}, 'amd64'), /not a file/);
+});
+
+test('a finding stays on one line and within bounds', () => {
+  const [f] = sandboxFindings({ id: 'hello', findings: [{ ...g4, message: `a\n::stop-commands::x${'y'.repeat(5000)}` }] }, 'hello');
+  assert.ok(!f.message.includes('\n'));
+  assert.equal(f.message.length, 2000);
+  assert.throws(() => sandboxFindings({ id: 'hello', findings: Array(501).fill(g4) }, 'hello'), /more than 500/);
 });

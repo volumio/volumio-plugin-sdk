@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // The steps of the reusable workflow that read or complete the provenance (src/provenance.js).
 //   sums <dir>                            sha256 of each file, as one line of JSON (a job output)
-//   sandbox <dir> <sums-json> [result]    checks the files, adds the sandbox's result, rewrites the provenance
+//   sandbox <dir> <arch> <sums-json> [result]   checks the build's files, adds the sandbox's result, rewrites the provenance
 //   verdict <dir>                         prints the sandbox findings; exits 1 on a gate error unless REPORT_ONLY=true
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkSums, fileSums, withSandbox } from '../src/provenance.js';
+import { checkBuild, fileSums, withSandbox } from '../src/provenance.js';
 import { SANDBOX_ARCHES, SANDBOX_VERSION } from '../src/sandbox.js';
 
 const provenanceFile = (dir) => {
@@ -14,9 +14,12 @@ const provenanceFile = (dir) => {
   return join(dir, files[0]);
 };
 
+const MAX_RESULT_BYTES = 1024 * 1024;
+
 // A result the sandbox job could not write (it failed before printing JSON) is an error, not a pass.
 const readResult = (file) => {
   if (!file || !existsSync(file)) throw new Error('the sandbox left no result: its job log says why');
+  if (statSync(file).size > MAX_RESULT_BYTES) throw new Error('the sandbox result is larger than 1 MB');
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
@@ -26,11 +29,10 @@ const readResult = (file) => {
 
 const commands = {
   sums: (dir) => process.stdout.write(`${JSON.stringify(fileSums(dir))}\n`),
-  sandbox: (dir, sums, resultFile) => {
-    checkSums(dir, JSON.parse(sums));
-    const file = provenanceFile(dir);
-    const provenance = JSON.parse(readFileSync(file, 'utf8'));
-    const result = SANDBOX_ARCHES.includes(provenance.arch) ? readResult(resultFile) : null;
+  // arch is the job's own, not what the provenance says: a result is required wherever a sandbox exists.
+  sandbox: (dir, arch, sums, resultFile) => {
+    const { file, provenance } = checkBuild(dir, JSON.parse(sums), arch);
+    const result = SANDBOX_ARCHES.includes(arch) ? readResult(resultFile) : null;
     writeFileSync(file, `${JSON.stringify(withSandbox(provenance, result, SANDBOX_VERSION), null, 2)}\n`);
   },
   verdict: (dir) => {

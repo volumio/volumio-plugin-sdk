@@ -1,14 +1,18 @@
 // What the jobs after the build add to the provenance package wrote. The sandbox job ran the plugin
 // as root on its runner, so what it hands over is checked: the build's files against the sha256 the
-// build job recorded, and its result field by field. A dishonest plugin can still fake its own G4/G5
-// result (the sandbox measures honest plugins), but not the zip, its sha256 or G1–G3.
+// build job recorded, and its result field by field. The sandbox job cannot change the build's files;
+// a dishonest plugin can still fake its own G4/G5 result (the sandbox measures honest plugins).
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SANDBOX_RULE = /^G[45]\.[\w.-]+$/;
 const SEVERITIES = new Set(['error', 'warning']);
 const OPTIONAL_TEXT = ['fix', 'path'];
+// A result is the plugin's words: bounded, and on one line, so it cannot start a workflow command.
+const MAX_FINDINGS = 500;
+const MAX_TEXT = 2000;
+const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, MAX_TEXT);
 
 /** sha256 of each file in dir, by name. */
 export const fileSums = (dir) =>
@@ -22,16 +26,38 @@ export function checkSums(dir, expected) {
   if (!names.length || changed.length) throw new Error(`the build's files changed after the build: ${changed.join(', ') || 'none recorded'}`);
 }
 
+/**
+ * Checks what the build job handed over for arch: the files it recorded, and only <name>.zip, its
+ * .sha256 and <name>.provenance.json, regular files, for arch, with the zip the provenance names.
+ * @returns {{ file: string, provenance: object }} the provenance file and its content
+ */
+export function checkBuild(dir, expected, arch) {
+  const names = readdirSync(dir).sort();
+  // Before reading anything: a link could point at a device that never ends.
+  if (names.some((n) => !lstatSync(join(dir, n)).isFile())) throw new Error('the build left something that is not a file');
+  checkSums(dir, expected);
+  const zip = names.find((name) => name.endsWith(`-${arch}.zip`));
+  const name = zip?.slice(0, -'.zip'.length);
+  const wanted = [`${name}.provenance.json`, `${name}.zip`, `${name}.zip.sha256`];
+  if (!zip || names.join('\n') !== wanted.join('\n')) throw new Error(`the build's files are not one ${arch} package: ${names.join(', ')}`);
+  const file = join(dir, `${name}.provenance.json`);
+  const provenance = JSON.parse(readFileSync(file, 'utf8'));
+  if (provenance.arch !== arch) throw new Error(`the provenance is for ${provenance.arch}, not ${arch}`);
+  if (provenance.sha256 !== expected[zip]) throw new Error('the provenance names another zip');
+  return { file, provenance };
+}
+
 /** The G4/G5 findings of a sandbox result for plugin id, with only the fields a finding has. */
 export function sandboxFindings(result, id) {
   if (result?.id !== id) throw new Error(`the sandbox result is for ${result?.id}, not ${id}`);
   if (!Array.isArray(result.findings)) throw new Error('the sandbox result has no findings');
+  if (result.findings.length > MAX_FINDINGS) throw new Error(`the sandbox result has more than ${MAX_FINDINGS} findings`);
   return result.findings.map((f, i) => {
     if (!SANDBOX_RULE.test(f?.rule) || !SEVERITIES.has(f.severity) || typeof f.message !== 'string') {
       throw new Error(`sandbox finding ${i} is not a G4 or G5 finding`);
     }
-    const optional = Object.fromEntries(OPTIONAL_TEXT.filter((key) => typeof f[key] === 'string').map((key) => [key, f[key]]));
-    return { rule: f.rule, severity: f.severity, message: f.message, ...optional };
+    const optional = Object.fromEntries(OPTIONAL_TEXT.filter((key) => typeof f[key] === 'string').map((key) => [key, oneLine(f[key])]));
+    return { rule: f.rule, severity: f.severity, message: oneLine(f.message), ...optional };
   });
 }
 

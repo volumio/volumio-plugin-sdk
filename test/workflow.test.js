@@ -44,5 +44,7 @@ test('the sandbox runs the published image of its release, pinned by digest', ()
 });
 
 test('the sandbox image is published only from main', () => {
-  assert.match(read('.github/workflows/sandbox-image.yml'), /push:\n\s+branches: \[main\]/);
+  const workflow = read('.github/workflows/sandbox-image.yml');
+  assert.match(workflow, /push:\n\s+branches: \[main\]/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/, 'workflow_dispatch from a branch publishes nothing');
 });

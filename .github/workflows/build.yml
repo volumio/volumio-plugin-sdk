@@ -38,11 +38,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: plugin
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
           ref: ${{ inputs.sdk-ref }}
           path: sdk
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
@@ -72,11 +74,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: plugin
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
           ref: ${{ inputs.sdk-ref }}
           path: sdk
+          persist-credentials: false
       - if: matrix.arch != 'amd64'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - env:
@@ -163,13 +167,13 @@ jobs:
           path: sandbox
       - env:
           SUMS: ${{ needs.build.outputs[matrix.arch] }}
-        run: node sdk/scripts/provenance.js sandbox dist-plugin "$SUMS" sandbox/sandbox.json
+          ARCH: ${{ matrix.arch }}
+        run: node sdk/scripts/provenance.js sandbox dist-plugin "$ARCH" "$SUMS" sandbox/sandbox.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ inputs.artifact }}-${{ matrix.arch }}
           path: dist-plugin/
           if-no-files-found: error
-          overwrite: true
       - env:
           REPORT_ONLY: ${{ inputs.report-only }}
         run: node sdk/scripts/provenance.js verdict dist-plugin | tee -a "$GITHUB_STEP_SUMMARY"

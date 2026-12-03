@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   image:
+    # workflow_dispatch can name any branch: only main publishes.
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -36,7 +38,11 @@ jobs:
           persist-credentials: false
       # The image build needs about 15 GB; the runner keeps about 14 GB free.
       - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      # The build reads downloaded content: the token comes only in the next step.
+      - env:
+          ARCH: ${{ matrix.arch }}
+        run: scripts/sandbox-image.sh "$ARCH" "$(scripts/publish-sandbox-image.sh --ref "$ARCH")"
       - env:
           ARCH: ${{ matrix.arch }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/publish-sandbox-image.sh "$ARCH"
+        run: scripts/publish-sandbox-image.sh --push "$(scripts/publish-sandbox-image.sh --ref "$ARCH")"
