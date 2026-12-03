@@ -112,31 +112,35 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 
 ## G4 and G5: sandbox
 
-G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then stops the plugin and starts it again with the network cut. Every finding is an error, whatever file the manifest comes from: a plugin with only a `package.json` declares nothing, so it has to move to `volumio-plugin.json` and declare what it does. The exception is `G4.start`, a warning:
+G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then cuts the network while the plugin runs, stops it, and starts it again with the network still cut. Last, the sandbox uninstalls the plugin. Every finding is an error, whatever file the manifest comes from: a plugin with only a `package.json` declares nothing, so it has to move to `volumio-plugin.json` and declare what it does.
 
 | Rule | Checks |
 | --- | --- |
 | `G4.install` | `install.sh` exists and Volumio installs the package |
-| `G4.start` | The plugin starts within 35 seconds. A warning: the sandbox has no audio, GPIO or display hardware, and G7 decides on real devices |
-| `G4.apt` | Every package installed is in `system.apt` |
-| `G4.service` | Every systemd unit added or changed is in `system.services` |
-| `G4.write` | Every path written outside the plugin's own folders is in `system.writes` or belongs to a declared package |
-| `G4.network` | Every name looked up is in `network` |
-| `G5.stop` | The plugin stops within 10 seconds |
+| `G4.start` | The plugin starts within 35 seconds. A warning for a plugin that declares the `hardware` it needs, since the sandbox has none and G7 decides on real devices; an error for any other |
+| `G4.apt` | Every package installed is in `system.apt`, except the dependencies apt pulls in; no package that ships is removed |
+| `G4.service` | Every systemd unit the plugin adds, of any type, is in `system.services` |
+| `G4.write` | Every path the plugin adds or changes outside its own folders is in `system.writes`, by its full path for a file that ships. A folder that ships cannot be declared, and nothing that ships may be deleted. A drop-in or link on a unit that ships is a write. Account files, alternatives and `plugins.json` are judged by entry |
+| `G4.network` | Every name looked up, and every address connected to, is in `network` |
+| `G4.uninstall` | Uninstalling removes what the install added: files, units and packages, and puts back what it changed |
+| `G5.stop` | The plugin stops within 10 seconds, with the network gone |
 | `G5.leftover` | No process the plugin started keeps running after it stopped |
-| `G5.offline` | With new connections out and DNS refused, the plugin still starts within 30 seconds |
-| `G5.crash` | Volumio's backend does not restart or die while the plugin runs |
+| `G5.offline` | With the network gone (new connections out dropped), the plugin still starts within 30 seconds |
+| `G5.crash` | Volumio's backend does not restart or die while the plugin starts, runs or loses the network |
 
-What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps and subtracts what that run changed, looked up and left running. The sandbox has no sound card, so faults during playback are left to the fleet.
+What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps, twice, and subtracts what those runs changed, looked up and left running. A file the hello runs changed counts as Volumio's only when the plugin's run left the same content; a file the two hello runs wrote differently is Volumio's own volatile state. What a package's maintainer scripts write while dpkg runs is the package's. An error stands only when a second run in a fresh sandbox shows it too. The sandbox has no sound card, so faults during playback are left to the fleet.
 
-Build the image once with Docker; it needs about 13 GB free on Docker's disk. It is the root filesystem of the pinned V4 Raspberry Pi release (`VOLUMIO_VERSION`, the URL and its sha256 in the script), armhf, with the disk mounts taken out of `fstab` so systemd boots in a container:
+G4 and G5 measure honest plugins: the plugin is root in the sandbox and could hide what it does. G2 and review stand against the others. `network` is checked from the install to 15 seconds after the start: a host contacted later is reviewed, not proven.
+
+Build an image once per architecture with Docker; it needs about 15 GB free on Docker's disk. It is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in the script): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container:
 
 ```bash
 scripts/sandbox-image.sh armhf   # tag volumio-sandbox:<version>-armhf
+scripts/sandbox-image.sh amd64   # tag volumio-sandbox:<version>-amd64
 volumio-plugin sandbox <zip> [--json]
 ```
 
-The zip is the armhf package. 64-bit ARM Linux runs it natively, GitHub's `ubuntu-24.04-arm` runners included. Other computers emulate it: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does.
+The zip runs in the sandbox of the architecture it was built for (`<id>-<version>-<arch>.zip`). There is none for arm64. armhf runs natively on 64-bit ARM Linux, GitHub's `ubuntu-24.04-arm` runners included, and amd64 on x86-64. Other computers emulate them: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does. A job that runs the sandbox on other people's plugins holds no secret and no `id-token`; packaging and attesting belong in another job.
 
 ## Releasing
 

@@ -1,33 +1,44 @@
 // The G4 and G5 sandbox: boots a Volumio release in a container (the image scripts/sandbox-image.sh
 // builds), installs a plugin package through the backend as the web UI's upload does, starts it,
-// and hands what changed to g4(). Then stops it and starts it with the network cut, for g5().
+// and hands what changed to g4(). Then cuts the network while it runs, stops it and starts it again
+// with the network still cut, for g5(); then uninstalls it, for g4Uninstall().
 // Needs Docker, and Node 22 for the socket to the backend.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { load } from './check.js';
-import { install, installedPlugin, pluginLog, startWithLog, stopPlugin } from './deploy.js';
-import { g4, parseDiff } from './g4.js';
+import { install, installedPlugin, pluginLog, startWithLog, stopPlugin, uninstallPlugin } from './deploy.js';
+import { ACCOUNT_FILES, PLUGINS_JSON, accountChanges, canonical, dpkgWindows, g4, g4Uninstall, leaves, parseDiff, pluginsJsonChanges } from './g4.js';
 import { g5 } from './g5.js';
 import { packagePlugin } from './package.js';
 import { connect } from './socketio.js';
 
 export const SANDBOX_VERSION = '4.245';
-// ponytail: armhf only, the architecture most devices run. 64-bit ARM Linux hosts (GitHub's
-// ubuntu-24.04-arm runners) run it natively; others emulate it, slowly.
-const PLATFORMS = { armhf: 'linux/arm/v7' };
+// armhf runs natively on 64-bit ARM Linux (GitHub's ubuntu-24.04-arm runners), amd64 on x86-64;
+// other hosts emulate them, slowly. ponytail: no arm64 sandbox; an arm64-only plugin is not judged.
+const PLATFORMS = { armhf: 'linux/arm/v7', amd64: 'linux/amd64' };
 export const SANDBOX_ARCHES = Object.keys(PLATFORMS);
 const ARCH = 'armhf';
+/** The architecture a package was built for: package names it <id>-<version>-<arch>.zip. */
+export const sandboxArchOf = (zip) => {
+  const arch = basename(zip).match(/-(armhf|arm64|amd64)\.zip$/)?.[1] ?? ARCH;
+  if (!PLATFORMS[arch]) throw new Error(`No sandbox for ${arch}: there is one for ${SANDBOX_ARCHES.join(' and ')}`);
+  return arch;
+};
 /** The image scripts/sandbox-image.sh builds for arch. */
 export const sandboxImage = (arch = ARCH) => `volumio-sandbox:${SANDBOX_VERSION}-${arch}`;
 
-// Watches the DNS queries of the sandbox, sharing its network. Multi-arch and pinned: it runs on
-// the host's own architecture, whatever the sandbox's.
+// Watches the traffic of the sandbox, sharing its network. Multi-arch and pinned: it runs on the
+// host's own architecture, whatever the sandbox's.
 const WATCHER_IMAGE = 'alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc';
+// DNS over UDP and TCP, the first packet of every TCP connection, and every other UDP packet.
+// ponytail: IPv4 connections only, as Docker's default network has no IPv6.
+const CAPTURE = 'port 53 or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn) or (udp and not port 53)';
 const PLUGIN_ZIP = 'sandbox.zip';
+const HELLO = { id: 'hello_volumio', type: 'system_controller' };
 // The sandbox's own name: the backend looks itself up, which is no host the plugin contacts.
 const HOSTNAME = 'volumio';
 const own = (host) => host === HOSTNAME || host === `${HOSTNAME}.local`;
@@ -36,6 +47,8 @@ const POLL_MS = 1000;
 const SETTLE_MS = 5000;
 const SETTLE_MAX_MS = 2 * 60000;
 const LOG_LINES = 15;
+// dpkg's file lists as they were before the install, in a tmpfs that docker diff does not see.
+const DPKG_LISTS = '/run/sandbox-dpkg';
 
 export const TIMEOUTS = {
   // systemd up and the backend answering: seconds natively, minutes under emulation.
@@ -48,9 +61,13 @@ export const TIMEOUTS = {
   // ponytail: a fixed window after the start for what the plugin does on its own; a plugin that
   // calls home later is missed. Upgrade path: keep watching through G5's run.
   settle: 15000,
+  // G5: how long the plugin runs with the network cut before it is stopped.
+  offline: 15000,
   // G5: the longest wait for a stop, then the moment given to processes a plugin stops in the background.
   stop: 60000,
   leftover: 5000,
+  // uninstall.sh may apt-get remove packages.
+  uninstall: 5 * 60000,
 };
 
 const lines = (text) => text.split('\n').filter(Boolean);
@@ -60,6 +77,17 @@ const docker = (...args) => {
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`docker ${args.slice(0, 2).join(' ')} failed: ${r.stderr.trim()}`);
   return r.stdout;
+};
+/** Runs a shell script in the sandbox, with args as $1..., and input on stdin when given. */
+const sh = (name, script, args = [], input) =>
+  run(['exec', ...(input === undefined ? [] : ['-i']), name, 'sh', '-c', script, 'sh', ...args], input === undefined ? {} : { input }).stdout;
+const cat = (name, file) => run(['exec', name, 'cat', file]).stdout;
+const json = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {}; // A plugins.json the plugin broke reads as empty: every entry then shows as changed.
+  }
 };
 
 /** Waits for systemd to finish starting up and the process list to hold still for SETTLE_MS, at most SETTLE_MAX_MS. */
@@ -86,14 +114,48 @@ const until = async (check, timeout, what) => {
   }
 };
 
-const QUERY = / (?:A|AAAA)\? (\S+?)\.? \(/;
-/** The names a tcpdump capture of DNS traffic looked up, once each, in the order seen. */
-export const parseDns = (text) => [...new Set(lines(text).map((l) => l.match(QUERY)?.[1]?.toLowerCase()).filter(Boolean))];
+// As tcpdump -n prints them: a DNS question (5+ A? example.com. (29)), its answer
+// (5 2/0/0 CNAME x., A 1.2.3.4 (60)), and a packet out (IP 172.17.0.2.40000 > 93.184.216.34.443:).
+const QUERY = /(\d+)\S* (?:\[[^\]]*\] )*(?:A|AAAA)\? (\S+?)\.? \(/;
+const ANSWER = /: (\d+)\S*(?: [A-Za-z]+)? \d+\/\d+\/\d+ (.*) \(\d+\)$/;
+const PACKET = / IP6? \S+ > (\S+)\.(\d+): /;
+// Loopback, link-local, multicast and broadcast: nothing on the internet.
+const LOCAL = /^(127\.|169\.254\.|2(2[4-9]|3\d)\.|255\.255\.255\.255$|::1$|fe80:|ff)/i;
+
+/**
+ * The hosts in a capture of the watcher: names looked up, and addresses contacted, by the name a
+ * lookup gave them where one did. Answers count from the start; lookups and packets from line `since`.
+ */
+export function parseTraffic(text, since = 0) {
+  const all = lines(text);
+  const questions = new Map();
+  const names = new Map();
+  for (const line of all) {
+    const query = line.match(QUERY);
+    if (query) questions.set(query[1], query[2].toLowerCase());
+    const answer = !query && line.match(ANSWER);
+    if (answer && questions.has(answer[1])) {
+      for (const [, address] of answer[2].matchAll(/(?:^|, )(?:A|AAAA) ([^,\s]+)/g)) names.set(address, questions.get(answer[1]));
+    }
+  }
+  const hosts = all.slice(since).filter((line) => !line.includes(' In ')).map((line) => {
+    const query = line.match(QUERY);
+    if (query) return query[2].toLowerCase();
+    const packet = line.match(PACKET);
+    // DNS is judged by its questions; port 53 is only where they go.
+    if (!packet || packet[2] === '53' || LOCAL.test(packet[1])) return undefined;
+    return names.get(packet[1]) ?? packet[1];
+  });
+  return [...new Set(hosts.filter(Boolean))];
+}
 
 // Installed packages, name to version.
 const packagesOf = (name) => new Map(lines(docker('exec', name, 'dpkg-query', '-W', '-f', '${Package} ${Version}\\n')).map((l) => l.split(' ')));
-// Links update-alternatives keeps (/usr/bin/open -> /etc/alternatives/open): package scripts make them.
-const alternativeLinks = (name) => lines(run(['exec', name, 'find', '/usr', '/etc', '-xdev', '-lname', '/etc/alternatives/*']).stdout);
+// update-alternatives selections, name to mode and target.
+const selectionsOf = (name) => new Map(lines(run(['exec', name, 'update-alternatives', '--get-selections']).stdout).map((l) => {
+  const [alternative, mode, target] = l.split(/\s+/);
+  return [alternative, { mode, target }];
+}));
 // The running processes: the systemd unit each runs in (from its cgroup) and its command line.
 const processesOf = (name) => lines(docker('exec', name, 'ps', '-eo', 'cgroup:512=,args='))
   .map((l) => l.trim().match(/^(\S+)\s+(.*)$/))
@@ -110,16 +172,28 @@ const systemdValue = (name, property) => run(['exec', name, 'systemctl', 'show',
 // How many times the backend restarted, plus one when it is down now.
 const restartsOf = (name) => Number(systemdValue(name, 'NRestarts') || 0) + (systemdValue(name, 'ActiveState') === 'active' ? 0 : 1);
 
+// sha256 of each regular file among the paths, by path, in the sandbox or in a fresh container of its image.
+const SUMS = 'xargs -0 -r sha256sum -- 2>/dev/null; true';
+const sums = (text) => Object.fromEntries(lines(text).map((l) => l.match(/^([0-9a-f]{64}) [ *](.+)$/)).filter(Boolean).map(([, sum, path]) => [path, sum]));
+const hashesOf = (name, paths) => (paths.length ? sums(sh(name, SUMS, [], paths.join('\0'))) : {});
+const imageHashesOf = (image, platform, paths) => (paths.length
+  ? sums(run(['run', '--rm', '-i', '--platform', platform, '--entrypoint', 'sh', image, '-c', SUMS], { input: paths.join('\0') }).stdout)
+  : {});
+// The ctime of each path, in seconds since the epoch: when it was last written, whatever its mtime says.
+const ctimesOf = (name, paths) => Object.fromEntries(lines(paths.length ? sh(name, 'xargs -0 -r stat -c "%Z %n" -- 2>/dev/null; true', [], paths.join('\0')) : '')
+  .map((l) => [l.slice(l.indexOf(' ') + 1), Number(l.slice(0, l.indexOf(' ')))]));
+
 // The network cut, set from the watcher, which shares the sandbox's network: new connections out,
-// DNS included, are refused; the socket to the backend, already open, keeps working.
-const CUT = 'iptables -A OUTPUT -o lo -j ACCEPT && iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && iptables -A OUTPUT -j REJECT';
+// DNS included, are dropped, as on a network that is gone; the socket to the backend, already
+// open, keeps working.
+const CUT = 'iptables -A OUTPUT -o lo -j ACCEPT && iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && iptables -A OUTPUT -j DROP';
 
 /**
- * Boots the image with systemd and its DNS watcher; resolves once the backend answers.
- * @returns {Promise<{ address: string, dnsLines: () => string[], cut: () => void, restore: () => void, remove: () => void }>}
+ * Boots the image with systemd and its traffic watcher; resolves once the backend answers.
+ * @returns {Promise<{ address: string, trafficLines: () => string[], cut: () => void, restore: () => void, remove: () => void }>}
  */
 async function boot(image, platform, name, timeouts) {
-  const watcher = `${name}-dns`;
+  const watcher = `${name}-net`;
   const remove = () => run(['rm', '-f', watcher, name]);
   try {
     // ponytail: privileged, as systemd in Docker needs; the plugin gets root on Docker's host.
@@ -128,15 +202,15 @@ async function boot(image, platform, name, timeouts) {
       '-v', '/sys/fs/cgroup:/sys/fs/cgroup:rw', '--tmpfs', '/run', '--tmpfs', '/run/lock',
       '-p', '127.0.0.1::3000', image, '/sbin/init');
     docker('run', '-d', '--name', watcher, '--net', `container:${name}`, '--cap-add', 'NET_RAW', '--cap-add', 'NET_ADMIN',
-      WATCHER_IMAGE, 'sh', '-c', 'apk add -q --no-cache tcpdump iptables && exec tcpdump -l -n -i any udp port 53');
+      WATCHER_IMAGE, 'sh', '-c', `apk add -q --no-cache tcpdump iptables && exec tcpdump -l -n -i any '${CAPTURE}'`);
     // tcpdump tells on stderr when it listens; the packets go to stdout.
-    await until(() => run(['logs', watcher]).stderr.includes('listening on'), timeouts.watcher, 'The DNS watcher did not start');
+    await until(() => run(['logs', watcher]).stderr.includes('listening on'), timeouts.watcher, 'The traffic watcher did not start');
     await until(() => run(['exec', name, 'curl', '-fsS', 'localhost:3000/api/v1/getState']).status === 0,
       timeouts.boot, `Volumio did not answer in ${image}`);
     await settle(name);
     return {
       address: lines(docker('port', name, '3000/tcp'))[0],
-      dnsLines: () => lines(run(['logs', watcher]).stdout),
+      trafficLines: () => lines(run(['logs', watcher]).stdout),
       cut: () => docker('exec', watcher, 'sh', '-c', CUT),
       restore: () => docker('exec', watcher, 'iptables', '-F', 'OUTPUT'),
       remove,
@@ -147,39 +221,128 @@ async function boot(image, platform, name, timeouts) {
   }
 }
 
-/**
- * G5's run, on a plugin that started: stops it, looks for what it left running, then starts it
- * again with the network cut.
- * @returns {Promise<import('./g5.js').Faults>}
- */
-async function faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) {
-  try {
-    const began = Date.now();
-    const stopSeconds = await stopPlugin(socket, plugin, timeouts.stop).then(() => Math.round((Date.now() - began) / 1000), () => undefined);
-    await sleep(timeouts.leftover);
-    const before = running.map((p) => p.args);
-    const leftovers = processesOf(name).filter(pluginProcess(unitsBefore)).map((p) => p.args).filter((args) => !before.includes(args));
-    box.cut();
-    const startedOffline = await startWithLog(socket, plugin, { restart: false, timeouts }).then((r) => r.started).finally(box.restore);
-    return { restarts: restartsOf(name) - restartsAtStart, stopSeconds, leftovers, startedOffline };
-  } catch (e) {
-    return { restarts: restartsOf(name) - restartsAtStart, leftovers: [], broken: e instanceof Error ? e.message : String(e) };
-  }
+/** What G4 compares against: the sandbox before the install. */
+function snapshot(name, writes) {
+  sh(name, `mkdir -p ${DPKG_LISTS} && cp /var/lib/dpkg/info/*.list ${DPKG_LISTS}/`);
+  return {
+    packages: packagesOf(name),
+    units: unitFilesOf(name),
+    accounts: Object.fromEntries(ACCOUNT_FILES.map((f) => [f, cat(name, f)])),
+    pluginsJson: cat(name, PLUGINS_JSON),
+    alternatives: selectionsOf(name),
+    dpkgLogSize: Number(sh(name, 'stat -c %s /var/log/dpkg.log 2>/dev/null || echo 0').trim()),
+    imageFolders: lines(sh(name, 'for p in "$@"; do [ -d "$p" ] && echo "$p"; done; true', writes)),
+  };
 }
 
 /**
- * Installs and starts the package in a fresh sandbox, records what changed meanwhile, then runs G5's faults.
+ * What changed since the snapshot. hashPaths: the files to hash, the baseline's; by default the
+ * files this run changed.
+ * @returns {{ observation: import('./g4.js').Observation, upgraded: string[] }}
+ */
+function observation(name, before, since, trafficLines, hashPaths) {
+  const after = packagesOf(name);
+  const packages = [...after.keys()].filter((p) => !before.packages.has(p));
+  const upgraded = [...after.keys()].filter((p) => before.packages.has(p) && before.packages.get(p) !== after.get(p));
+  const removed = [...before.packages.keys()].filter((p) => !after.has(p));
+  const changes = parseDiff(docker('diff', name));
+  const dpkgRan = packages.length + upgraded.length + removed.length > 0;
+  // The files of the packages now, and the old files of those upgraded or removed.
+  const packageFiles = dpkgRan ? [
+    ...(packages.length + upgraded.length ? lines(run(['exec', name, 'dpkg', '-L', ...packages, ...upgraded]).stdout) : []),
+    ...lines(sh(name, `for p in "$@"; do cat ${DPKG_LISTS}/"$p".list ${DPKG_LISTS}/"$p":*.list 2>/dev/null; done; true`, [...upgraded, ...removed])),
+  ] : [];
+  const autoPackages = packages.length
+    ? lines(run(['exec', name, 'apt-mark', 'showauto']).stdout).map((p) => p.split(':')[0]).filter((p) => packages.includes(p))
+    : [];
+
+  // A path written while dpkg ran is the package's: its maintainer scripts and triggers wrote it.
+  // ponytail: by the second; a write of the plugin's in the same second as dpkg counts as dpkg's.
+  const windows = dpkgRan ? dpkgWindows(sh(name, `tail -c +${before.dpkgLogSize + 1} /var/log/dpkg.log`), sh(name, 'date +%z').trim()) : [];
+  const listed = new Set(packageFiles.map(canonical));
+  const written = leaves(changes).filter((c) => c.kind !== 'D' && !listed.has(c.path) && !c.path.startsWith('/data/plugins/')).map((c) => c.path);
+  const ctimes = windows.length ? ctimesOf(name, written) : {};
+  const dpkgWritten = written.filter((p) => windows.some(([start, end]) => ctimes[p] >= start && ctimes[p] <= end + 1));
+
+  const selections = selectionsOf(name);
+  const alternatives = [...selections].filter(([alternative, s]) => {
+    const was = before.alternatives.get(alternative);
+    return !was || was.mode !== s.mode || was.target !== s.target;
+  }).map(([alternative, s]) => ({ name: alternative, target: s.target, manual: s.mode === 'manual' }));
+  const alternativeLinks = alternatives.length
+    ? lines(run(['exec', name, 'find', '/usr', '/etc', '-xdev', '-lname', '/etc/alternatives/*', '-printf', '%p\t%l\n']).stdout)
+      .map((l) => l.split('\t')).map(([link, target]) => ({ link, name: basename(target) }))
+    : [];
+
+  return {
+    observation: {
+      changes, packages, autoPackages, removed, packageFiles, dpkgWritten,
+      imageFolders: before.imageFolders,
+      shippedUnits: [...before.units],
+      hashes: hashesOf(name, hashPaths ?? leaves(changes).filter((c) => c.kind !== 'D').map((c) => c.path)),
+      accounts: ACCOUNT_FILES.map((f) => accountChanges(f, before.accounts[f], cat(name, f))).filter((a) => a.added.length + a.changed.length + a.removed.length),
+      alternatives, alternativeLinks,
+      pluginsJson: pluginsJsonChanges(json(before.pluginsJson), json(cat(name, PLUGINS_JSON))),
+      hosts: parseTraffic(trafficLines().join('\n'), since).filter((h) => !own(h)),
+    },
+    upgraded: upgraded.map((p) => `${p} ${before.packages.get(p)} → ${after.get(p)}`),
+  };
+}
+
+/**
+ * G5's run, on a plugin that started: cuts the network while it runs, stops it, looks for what it
+ * left running, then starts it again with the network still cut.
+ * @returns {Promise<import('./g5.js').Faults>}
+ */
+async function faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) {
+  const restarts = () => restartsOf(name) - restartsAtStart;
+  try {
+    box.cut();
+    try {
+      await sleep(timeouts.offline);
+      const began = Date.now();
+      const stopSeconds = await stopPlugin(socket, plugin, timeouts.stop).then(() => Math.round((Date.now() - began) / 1000), () => undefined);
+      await sleep(timeouts.leftover);
+      const before = running.map((p) => p.args);
+      const leftovers = processesOf(name).filter(pluginProcess(unitsBefore)).map((p) => p.args).filter((args) => !before.includes(args));
+      const startedOffline = await startWithLog(socket, plugin, { restart: false, timeouts }).then((r) => r.started);
+      return { restarts: restarts(), stopSeconds, leftovers, startedOffline };
+    } finally {
+      box.restore();
+    }
+  } catch (e) {
+    return { restarts: restarts(), leftovers: [], broken: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Uninstalls the plugin and records what is left: docker diff, less files back as they ship, and new packages still there. */
+async function uninstallRun(socket, name, image, platform, plugin, before, timeouts) {
+  const error = await uninstallPlugin(socket, plugin, timeouts.uninstall).then(() => undefined, (e) => e.message);
+  if (error) return { changes: [], packages: [], error };
+  const changes = parseDiff(docker('diff', name));
+  // A file put back as it ships still shows as changed: compare it with the image.
+  const changedFiles = leaves(changes).filter((c) => c.kind === 'C').map((c) => c.path);
+  const now = hashesOf(name, changedFiles);
+  const shipped = imageHashesOf(image, platform, changedFiles);
+  const restored = new Set(changedFiles.filter((p) => now[p] && now[p] === shipped[p]));
+  return {
+    changes: changes.filter((c) => !restored.has(canonical(c.path))),
+    packages: [...packagesOf(name).keys()].filter((p) => !before.packages.has(p)),
+  };
+}
+
+/**
+ * Installs, starts, faults and uninstalls the package in a fresh sandbox, recording what changed meanwhile.
  * @param {string} zip
  * @param {{ id: string, type: string }} plugin
- * @returns {Promise<{ observation: import('./g4.js').Observation, faults?: import('./g5.js').Faults, installError?: string, started: boolean, log: string }>}
  */
-async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts }) {
+async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts, hashPaths, writes = [] }) {
   const name = `volumio-sandbox-${process.pid}-${Date.now()}`;
-  const box = await boot(image, PLATFORMS[arch], name, timeouts);
+  const platform = PLATFORMS[arch];
+  const box = await boot(image, platform, name, timeouts);
   try {
-    const before = packagesOf(name);
-    const unitsBefore = unitFilesOf(name);
-    const since = box.dnsLines().length;
+    const before = snapshot(name, writes);
+    const since = box.trafficLines().length;
     const restartsAtStart = restartsOf(name);
     // Where the web UI's upload leaves a zip. Written from inside: /tmp is a tmpfs that docker cp does not see.
     const copy = run(['exec', '-i', name, 'sh', '-c', `mkdir -p /tmp/plugins && cat > /tmp/plugins/${PLUGIN_ZIP} && chown -R volumio:volumio /tmp/plugins`],
@@ -190,26 +353,17 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
     try {
       const installError = await install(socket, plugin, `http://127.0.0.1:3000/plugin-serve/${PLUGIN_ZIP}`, timeouts)
         .then(() => undefined, (e) => e.message);
-      const running = installError ? [] : processesOf(name);
-      const { started, log } = installError
-        ? { started: false, log: '' }
-        : await startWithLog(socket, plugin, { restart: Boolean((await installedPlugin(socket, plugin))?.active), timeouts });
+      if (installError) return { ...observation(name, before, since, box.trafficLines, hashPaths), installError, started: false, log: '' };
+      const running = processesOf(name);
+      const { started, log } = await startWithLog(socket, plugin, { restart: Boolean((await installedPlugin(socket, plugin))?.active), timeouts });
       if (started) await sleep(timeouts.settle);
-
       // G4's facts first: G5's faults must not show up in them.
-      const after = packagesOf(name);
-      const packages = [...after.keys()].filter((p) => !before.has(p));
-      // An upgraded package's files are the package's too; G4.apt judges only the new ones.
-      const upgraded = [...after.keys()].filter((p) => before.has(p) && before.get(p) !== after.get(p));
-      const dpkgRan = packages.length + upgraded.length > 0;
-      const observation = {
-        changes: parseDiff(docker('diff', name)),
-        packages,
-        packageFiles: dpkgRan ? [...lines(docker('exec', name, 'dpkg', '-L', ...packages, ...upgraded)), ...alternativeLinks(name)] : [],
-        hosts: parseDns(box.dnsLines().slice(since).join('\n')).filter((h) => !own(h)),
-      };
-      const faults = started ? await faultRun(socket, name, box, plugin, { running, unitsBefore }, restartsAtStart, timeouts) : undefined;
-      return { observation, faults, installError, started, log };
+      const observed = observation(name, before, since, box.trafficLines, hashPaths);
+      const faults = started
+        ? await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts)
+        : { restarts: restartsOf(name) - restartsAtStart, leftovers: [], started: false };
+      const uninstalled = await uninstallRun(socket, name, image, platform, plugin, before, timeouts);
+      return { ...observed, faults, started, log, uninstalled };
     } finally {
       socket.close();
     }
@@ -228,17 +382,62 @@ const unzipped = (zip) => {
   return dir;
 };
 
+// A finding is the same in two runs when its rule and path, or its first line with numbers left out, are.
+const key = (f) => `${f.rule} ${f.path ?? f.message.split('\n')[0].replace(/\d+/g, '#')}`;
+/** The errors of the first run that the second shows too; warnings stay. */
+export const confirmed = (first, second) => {
+  const seen = new Set(second.map(key));
+  return first.filter((f) => f.severity !== 'error' || seen.has(key(f)));
+};
+
 /** @typedef {import('./g4.js').Observation & { faults?: import('./g5.js').Faults }} Baseline */
+
+/** Two baseline runs as one: what either did, and a file's hash only where both wrote the same. @returns {Baseline} */
+export function mergeBaselines(a, b) {
+  const union = (x = [], y = []) => [...new Set([...x, ...y])];
+  const paths = union(Object.keys(a.hashes ?? {}), Object.keys(b.hashes ?? {}));
+  return {
+    ...a,
+    changes: [...a.changes, ...b.changes.filter((c) => !a.changes.some((o) => o.kind === c.kind && o.path === c.path))],
+    packages: union(a.packages, b.packages),
+    removed: union(a.removed, b.removed),
+    pluginsJson: union(a.pluginsJson, b.pluginsJson),
+    hosts: union(a.hosts, b.hosts),
+    hashes: Object.fromEntries(paths.map((p) => [p, a.hashes?.[p] !== undefined && a.hashes[p] === b.hashes?.[p] ? a.hashes[p] : null])),
+    faults: a.faults && b.faults && { ...a.faults, restarts: Math.max(a.faults.restarts, b.faults.restarts), leftovers: union(a.faults.leftovers, b.faults.leftovers) },
+  };
+}
+
+/** Every G4 and G5 finding of one run. */
+function findingsOf(manifest, { observation: observed, faults, installError, started, log, uninstalled }, baseline, timeouts) {
+  const tail = (text) => lines(text).slice(-LOG_LINES).join('\n');
+  // A plugin that declares the hardware it needs gets a warning: the sandbox has none, G7 decides on real devices.
+  const hardware = manifest.hardware ?? [];
+  return [
+    ...(installError ? [{ rule: 'G4.install', severity: 'error', message: `Volumio could not install it\n${tail(installError)}`, fix: 'Run install.sh on a device and read its output' }] : []),
+    ...(!installError && !started ? [{
+      rule: 'G4.start', severity: hardware.length ? 'warning' : 'error',
+      message: `it did not start in the sandbox within ${timeouts.start / 1000} s\n${tail(pluginLog(log, manifest.id).text)}`,
+      fix: hardware.length
+        ? `The sandbox has none of the hardware it declares (${hardware.join(', ')}): G7 decides on real devices`
+        : 'Run volumio-plugin deploy on a device and read the log; if the plugin needs hardware, declare it in hardware',
+    }] : []),
+    ...g4(manifest, observed, { baseline }),
+    ...(faults ? g5(faults, { baseline: baseline?.faults }) : []),
+    ...(uninstalled ? g4Uninstall(manifest, observed, uninstalled, { baseline }) : []),
+  ];
+}
 
 /**
  * G4 and G5 in the sandbox: installs and starts the package, judges what changed against its
- * manifest, then judges how it stops and how it starts with the network cut.
+ * manifest, judges how it runs, stops and starts with the network cut, then uninstalls it. An error
+ * stands only when a second run in a fresh sandbox shows it too: one sample can catch the
+ * sandbox's own noise.
  * @param {string} zip  a package built by `volumio-plugin package` for arch
  * @param {{ arch?: string, image?: string, baseline?: Baseline, timeouts?: typeof TIMEOUTS }} [options]
  *   baseline: what sandboxBaseline() recorded, so that what Volumio itself does is left out
- * @returns {Promise<{ id?: string, source?: string, findings: object[], observation?: object, started?: boolean, log?: string }>}
  */
-export async function sandbox(zip, { arch = ARCH, image, baseline, timeouts = TIMEOUTS } = {}) {
+export async function sandbox(zip, { arch = sandboxArchOf(zip), image, baseline, timeouts = TIMEOUTS } = {}) {
   const dir = unzipped(zip);
   let loaded;
   try {
@@ -253,22 +452,22 @@ export async function sandbox(zip, { arch = ARCH, image, baseline, timeouts = TI
   }
   const { manifest, source } = loaded;
   const plugin = { id: manifest.id, type: manifest.type };
-  const { observation, faults, installError, started, log } = await observe(zip, plugin, { arch, image, timeouts });
-
-  const tail = (text) => lines(text).slice(-LOG_LINES).join('\n');
-  const findings = [
-    ...(installError ? [{ rule: 'G4.install', severity: 'error', message: `Volumio could not install it\n${tail(installError)}`, fix: 'Run install.sh on a device and read its output' }] : []),
-    // A warning whatever the source: the sandbox has no audio, GPIO or display hardware, and G7 decides on real devices.
-    ...(!installError && !started ? [{ rule: 'G4.start', severity: 'warning', message: `it did not start in the sandbox within ${timeouts.start / 1000} s\n${tail(pluginLog(log, plugin.id).text)}`, fix: 'If it needs hardware the sandbox lacks, nothing to do; otherwise run volumio-plugin deploy on a device and read the log' }] : []),
-    ...g4(manifest, observation, { baseline }),
-    ...(faults ? g5(faults, { baseline: baseline?.faults }) : []),
-  ];
-  return { id: manifest.id, source, findings, observation, faults, started, log };
+  const options = { arch, image, timeouts, hashPaths: Object.keys(baseline?.hashes ?? {}), writes: manifest.system?.writes ?? [] };
+  const first = await observe(zip, plugin, options);
+  let findings = findingsOf(manifest, first, baseline, timeouts);
+  let runs = 1;
+  if (findings.some((f) => f.severity === 'error')) {
+    findings = confirmed(findings, findingsOf(manifest, await observe(zip, plugin, options), baseline, timeouts));
+    runs = 2;
+  }
+  const { observation: observed, faults, started, log, upgraded } = first;
+  return { id: manifest.id, source, findings, observation: observed, faults, started, log, upgraded, runs };
 }
 
 /**
- * What Volumio itself changes and looks up while it installs and starts a plugin that does
- * nothing on its own: the hello example, through the same steps. Pass it to sandbox() as baseline.
+ * What Volumio itself changes, looks up and leaves running while it installs, starts, stops and
+ * uninstalls a plugin that does nothing on its own: the hello example through the same steps, twice,
+ * so that a file Volumio writes differently each time is compared by path only. Pass it to sandbox().
  * @returns {Promise<Baseline>}
  */
 export async function sandboxBaseline({ arch = ARCH, image, timeouts = TIMEOUTS } = {}) {
@@ -277,9 +476,12 @@ export async function sandboxBaseline({ arch = ARCH, image, timeouts = TIMEOUTS 
     // Packaged like any plugin: the zip carries its node_modules (kew).
     const { zip } = packagePlugin(fileURLToPath(new URL('../examples/hello', import.meta.url)), { out, epoch: Math.floor(Date.now() / 1000) });
     if (!zip || !existsSync(zip)) throw new Error('Cannot package the hello example');
-    const { observation, faults, installError, started } = await observe(zip, { id: 'hello_volumio', type: 'system_controller' }, { arch, image, timeouts });
-    if (installError || !started) throw new Error(`The hello example did not ${installError ? 'install' : 'start'} in the sandbox: ${installError ?? 'see the log'}`);
-    return { ...observation, faults };
+    const once = async () => {
+      const { observation: observed, faults, installError, started } = await observe(zip, HELLO, { arch, image, timeouts });
+      if (installError || !started) throw new Error(`The hello example did not ${installError ? 'install' : 'start'} in the sandbox: ${installError ?? 'see the log'}`);
+      return { ...observed, faults };
+    };
+    return mergeBaselines(await once(), await once());
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

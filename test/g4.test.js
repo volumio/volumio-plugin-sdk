@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { g4, parseDiff, pluginsJsonChanges, accountChanges, dpkgWindows } from '../src/g4.js';
+import { g4, g4Uninstall, parseDiff, pluginsJsonChanges, accountChanges, dpkgWindows } from '../src/g4.js';
 
 const manifest = {
   id: 'hello', type: 'user_interface',
@@ -206,4 +206,21 @@ test('dpkgWindows reads the runs of dpkg from its log, in seconds since the epoc
   const t = (s) => Date.parse(`2026-12-02T${s}Z`) / 1000;
   assert.deepEqual(dpkgWindows(log, '+0000'), [[t('10:00:01'), t('10:00:04')], [t('10:05:00'), t('10:05:03')]]);
   assert.deepEqual(dpkgWindows(log, '+0100')[0], [t('09:00:01'), t('09:00:04')]);
+});
+
+test('uninstall must take away what the install added, packages included', () => {
+  const run = {
+    ...empty, packages: ['jq', 'libjq1'], autoPackages: ['libjq1'], packageFiles: ['/usr/bin/jq'],
+    changes: parseDiff(['C /opt', 'A /opt/x', 'A /opt/x/a', 'C /boot', 'C /boot/config.txt', 'C /usr/bin', 'A /usr/bin/jq',
+      'C /etc/systemd/system', 'A /etc/systemd/system/x.service', 'A /data/plugins/user_interface/hello/index.js', 'C /etc/passwd'].join('\n')),
+  };
+  const after = {
+    packages: ['jq', 'libjq1'],
+    changes: parseDiff('C /opt\nA /opt/x\nA /opt/x/a\nC /etc/systemd/system\nA /etc/systemd/system/x.service\nC /usr/bin\nA /usr/bin/jq\nC /etc/passwd'),
+  };
+  assert.deepEqual(rules(g4Uninstall(manifest, run, after)), [
+    'G4.uninstall leaves /opt/x', 'G4.uninstall leaves /etc/systemd/system/x.service', 'G4.uninstall leaves the package jq installed',
+  ]);
+  assert.deepEqual(rules(g4Uninstall(manifest, run, { ...after, error: 'timed out' })), ['G4.uninstall Volumio could not uninstall it: timed out']);
+  assert.deepEqual(g4Uninstall(manifest, run, { packages: [], changes: [] }), []);
 });

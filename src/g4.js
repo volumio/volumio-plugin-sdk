@@ -26,7 +26,7 @@
 const UNIT_DIRS = ['/etc/systemd/system', '/usr/lib/systemd/system'];
 // A unit file, its link in *.wants or *.requires, or a drop-in folder (mpd.service.d) that changes it.
 const UNIT = /^(.+\.(service|socket|timer|mount|automount|swap|path|target|slice|scope|device))(\.d)?$/;
-const PLUGINS_JSON = '/data/configuration/plugins.json';
+export const PLUGINS_JSON = '/data/configuration/plugins.json';
 // Paths that change on every install whatever the plugin is; apt's own state is judged by G4.apt.
 // ponytail: fixed list, grown from the calibration runs; the baseline run removes the rest of the
 // backend's own noise, except what it writes at random times (the updater, telemetry).
@@ -37,7 +37,7 @@ const ALWAYS = ['/tmp', '/run', '/var/log', '/data/temp', '/data/telemetry',
   '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore', '/home/volumio/.npm', '/home/volumio/.cache',
   // PulseAudio's client state, written by whatever uses libpulse as root.
   '/root/.config/pulse'];
-const ACCOUNT_FILES = ['passwd', 'shadow', 'group', 'gshadow'].map((f) => `/etc/${f}`);
+export const ACCOUNT_FILES = ['passwd', 'shadow', 'group', 'gshadow'].map((f) => `/etc/${f}`);
 // Judged by their entries, not as files: the account files with their backups and lock, the
 // alternatives, and plugins.json.
 const BY_ENTRY = [...ACCOUNT_FILES, ...ACCOUNT_FILES.map((f) => `${f}-`), '/etc/.pwd.lock', '/etc/alternatives', PLUGINS_JSON];
@@ -62,7 +62,7 @@ const minus = (list, baseline = []) => list.filter((x) => !baseline.includes(x))
 const VERB = { A: 'adds', C: 'changes', D: 'deletes' };
 
 // docker diff marks every parent of a change as changed (C): keep only real changes.
-const leaves = (changes) =>
+export const leaves = (changes) =>
   changes.filter((c) => c.kind !== 'C' || !changes.some((o) => o !== c && under(o.path, c.path)))
     .map((c) => ({ kind: c.kind, path: canonical(c.path) }));
 // One finding for a new folder, not one per file inside it.
@@ -114,6 +114,38 @@ export function dpkgWindows(log, offset) {
   return windows;
 }
 
+const ownFolders = (manifest) => [`/data/plugins/${manifest.type}/${manifest.id}`, `/data/configuration/${manifest.type}/${manifest.id}`];
+const finding = (rule, message, fix, path) => ({ rule, severity: 'error', message, fix, ...(path && { path }) });
+
+/** An alternative is the package's when apt chose it (auto mode) and it points into a package of the run. */
+function alternativesOf(run) {
+  const packageFiles = run.packageFiles.map(canonical);
+  const alternatives = run.alternatives ?? [];
+  const isPackages = (a) => !a.manual && packageFiles.includes(canonical(a.target));
+  const names = alternatives.filter(isPackages).map((a) => a.name);
+  const links = (run.alternativeLinks ?? []).filter((l) => names.includes(l.name)).map((l) => canonical(l.link));
+  return { notPackages: alternatives.filter((a) => !isPackages(a)), links };
+}
+
+/** What the plugin changed: the leaf changes, less what the baseline, the packages and Volumio itself changed. */
+function pluginChanges(manifest, run, baseline) {
+  const packageFiles = run.packageFiles.map(canonical);
+  const dpkgWritten = packageFiles.length ? (run.dpkgWritten ?? []).map(canonical) : [];
+  const packageUnits = packageFiles.map(unitOf).filter(Boolean);
+  const aampp = (manifest.permissions ?? []).includes('aampp');
+  const { links } = alternativesOf(run);
+  // What the baseline changed the same way is Volumio's: same path and kind, and the same content
+  // unless its own two runs disagreed on it.
+  const fromBaseline = baseline ? leaves(baseline.changes) : [];
+  const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) &&
+    (baseline.hashes?.[c.path] == null || baseline.hashes[c.path] === run.hashes?.[c.path]);
+  const notThePlugins = (c) => underAny(c.path, [...ALWAYS, ...BY_ENTRY]) || links.includes(c.path) || packageFiles.includes(c.path) ||
+    packageUnits.includes(unitOf(c.path)) || (c.kind !== 'D' && (dpkgWritten.includes(c.path) || (aampp && c.path === '/etc/asound.conf')));
+  return leaves(run.changes).filter((c) => !sameAsBaseline(c) && !notThePlugins(c));
+}
+
+const newPackages = (run, baseline) => minus(run.packages, [...(baseline?.packages ?? []), ...(run.autoPackages ?? [])]);
+
 /**
  * Every finding is an error, whatever file the plugin's manifest comes from: a plugin with only a
  * package.json declares nothing, so what it does outside its folder fails until it declares it.
@@ -122,49 +154,25 @@ export function dpkgWindows(log, offset) {
  * @param {{ baseline?: Observation }} [options]  baseline: the same sandbox without the plugin
  */
 export function g4(manifest, run, { baseline } = {}) {
-  const finding = (rule, message, fix, path) => ({ rule, severity: 'error', message, fix, ...(path && { path }) });
   const declared = { network: [], ...manifest, system: { apt: [], services: [], writes: [], ...manifest.system } };
-  const own = [`/data/plugins/${manifest.type}/${manifest.id}`, `/data/configuration/${manifest.type}/${manifest.id}`];
+  const own = ownFolders(manifest);
   // A folder of the image would open everything beneath it: only files and new folders count.
   const folders = declared.system.writes.filter((w) => (run.imageFolders ?? []).includes(w));
   const writes = minus(declared.system.writes, folders);
   const dpkgRan = run.packageFiles.length > 0;
-  const packageFiles = run.packageFiles.map(canonical);
-  const packageUnits = packageFiles.map(unitOf).filter(Boolean);
   const shippedUnits = (run.shippedUnits ?? []).map(template);
-  const aampp = (declared.permissions ?? []).includes('aampp');
-
-  // What the baseline changed the same way is Volumio's: same path and kind, and the same content
-  // unless its own two runs disagreed on it.
-  const fromBaseline = baseline ? leaves(baseline.changes) : [];
-  const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) &&
-    (baseline.hashes?.[c.path] == null || baseline.hashes[c.path] === run.hashes?.[c.path]);
-
-  // An alternative is the package's when apt chose it (auto) and it points into a package of the run.
-  const alternatives = run.alternatives ?? [];
-  const packageAlternative = (a) => !a.manual && packageFiles.includes(canonical(a.target));
-  const okAlternatives = alternatives.filter(packageAlternative).map((a) => a.name);
-  const okLinks = (run.alternativeLinks ?? []).filter((l) => okAlternatives.includes(l.name)).map((l) => canonical(l.link));
-
-  const excused = (c) => {
-    if (underAny(c.path, [...own, ...ALWAYS, ...BY_ENTRY]) || okLinks.includes(c.path) || packageFiles.includes(c.path)) return true;
-    if (c.kind === 'D') return false;
-    if (dpkgRan && (run.dpkgWritten ?? []).map(canonical).includes(c.path)) return true;
-    if (aampp && c.path === '/etc/asound.conf') return true;
-    if (underAny(c.path, writes)) return true;
-    // A folder created on the way to an allowed path (/data/plugins/<type>) is part of it.
-    return c.kind === 'A' && [...own, ...ALWAYS, ...writes].some((root) => under(root, c.path));
-  };
   const shippedUnit = (c) => {
     const unit = unitOf(c.path);
     return unit && shippedUnits.includes(template(unit)) ? unit : undefined;
   };
-  const leafChanges = leaves(run.changes).filter((c) => !sameAsBaseline(c));
-  const packageUnit = (c) => packageUnits.includes(unitOf(c.path));
+  const changes = pluginChanges(declared, run, baseline);
   // A unit of the plugin's own is judged by G4.service; a path that changes a unit that ships is a write.
-  const newUnit = (c) => (c.kind !== 'D' && !packageUnit(c) && !shippedUnit(c) ? unitOf(c.path) : undefined);
-  const units = [...new Set(leafChanges.map(newUnit).filter(Boolean))];
-  const changed = leafChanges.filter((c) => !packageUnit(c) && !newUnit(c) && !excused(c));
+  const newUnit = (c) => (c.kind !== 'D' && !shippedUnit(c) ? unitOf(c.path) : undefined);
+  const units = [...new Set(changes.map(newUnit).filter(Boolean))];
+  const allowed = (c) => underAny(c.path, own) || (c.kind !== 'D' && underAny(c.path, writes)) ||
+    // A folder created on the way to an allowed path (/data/plugins/<type>) is part of it.
+    (c.kind === 'A' && [...own, ...ALWAYS, ...writes].some((root) => under(root, c.path)));
+  const changed = changes.filter((c) => !newUnit(c) && !allowed(c));
 
   const accountFindings = (run.accounts ?? []).filter((a) => !writes.includes(a.file)).flatMap((a) => [
     ...(dpkgRan ? [] : a.added.map((n) => finding('G4.write', `adds ${n} to ${a.file}`, 'Add the file to system.writes, or let a declared package add the user', a.file))),
@@ -173,11 +181,9 @@ export function g4(manifest, run, { baseline } = {}) {
   ]);
   const ownEntry = `${manifest.type}.${manifest.id}`;
   const pluginsJson = minus(run.pluginsJson ?? [], baseline?.pluginsJson).filter((k) => k !== ownEntry);
-
-  const packages = minus(run.packages, [...(baseline?.packages ?? []), ...(run.autoPackages ?? [])]);
   const hosts = minus(run.hosts, [...(baseline?.hosts ?? []), ...ALWAYS_HOSTS]);
   return [
-    ...packages.filter((p) => !declared.system.apt.includes(p)).map((p) =>
+    ...newPackages(run, baseline).filter((p) => !declared.system.apt.includes(p)).map((p) =>
       finding('G4.apt', `installs the package ${p}`, 'Add it to system.apt')),
     ...minus(run.removed ?? [], baseline?.removed).map((p) =>
       finding('G4.apt', `removes the package ${p}, which ships in the image`, 'Leave the packages that ship installed')),
@@ -185,7 +191,7 @@ export function g4(manifest, run, { baseline } = {}) {
       finding('G4.service', `adds or changes the systemd unit ${u}`, 'Add it to system.services')),
     ...folders.map((w) =>
       finding('G4.write', `declares ${w}, a folder that ships in the image`, 'Name each file the plugin writes there by its full path', w)),
-    ...alternatives.filter((a) => !packageAlternative(a) && !writes.includes(`/etc/alternatives/${a.name}`)).map((a) =>
+    ...alternativesOf(run).notPackages.filter((a) => !writes.includes(`/etc/alternatives/${a.name}`)).map((a) =>
       finding('G4.write', `changes the alternative ${a.name} to ${a.target}`, 'Leave the alternatives that ship as they are, or add /etc/alternatives/<name> to system.writes', `/etc/alternatives/${a.name}`)),
     ...topmost(changed).map((c) => {
       const unit = shippedUnit(c);
@@ -199,5 +205,26 @@ export function g4(manifest, run, { baseline } = {}) {
       finding('G4.write', `changes the entry of ${k} in ${PLUGINS_JSON}`, 'Leave other plugins\' entries alone', PLUGINS_JSON)),
     ...hosts.filter((h) => !declared.network.some((pattern) => hostMatches(h, pattern))).map((h) =>
       finding('G4.network', `contacts ${h}`, isAddress(h) ? 'Connect to it by name, and add the name to network' : 'Add the host to network')),
+  ];
+}
+
+const LEFT = { A: '', C: ' changed', D: ' deleted' };
+
+/**
+ * G4.uninstall: what the install added that is still there after Volumio uninstalled the plugin.
+ * Volumio removes the plugin's own folders itself.
+ * @param {Observation} run  the sandbox with the plugin installed, as g4() judged it
+ * @param {{ changes: Change[], packages: string[], error?: string }} after  docker diff after the
+ *   uninstall, less files back to their content in the image; packages new at the install, still there
+ */
+export function g4Uninstall(manifest, run, after, { baseline } = {}) {
+  if (after.error) return [finding('G4.uninstall', `Volumio could not uninstall it: ${after.error}`, 'Run uninstall.sh on a device and read its output')];
+  const own = ownFolders(manifest);
+  const left = leaves(after.changes).map((c) => `${c.kind} ${c.path}`);
+  const kept = pluginChanges(manifest, run, baseline).filter((c) => !underAny(c.path, own) && left.includes(`${c.kind} ${c.path}`));
+  return [
+    ...topmost(kept).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path)),
+    ...newPackages(run, baseline).filter((p) => after.packages.includes(p)).map((p) =>
+      finding('G4.uninstall', `leaves the package ${p} installed`, 'Remove it in uninstall.sh')),
   ];
 }

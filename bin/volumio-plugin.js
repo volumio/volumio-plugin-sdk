@@ -11,7 +11,7 @@ import { gitleaksVersion } from '../src/g2/secrets.js';
 import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
-import { sandbox, sandboxBaseline } from '../src/sandbox.js';
+import { sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
@@ -165,11 +165,14 @@ const commands = {
   async sandbox(args) {
     const { values, positionals: [zip] } = parse(args, { json: { type: 'boolean' } });
     if (!zip) return usage();
-    process.stderr.write('Recording what Volumio itself does, with the hello example\n');
-    const baseline = await sandboxBaseline();
+    const arch = sandboxArchOf(zip);
+    process.stderr.write(`Recording what Volumio itself does on ${arch}, with the hello example\n`);
+    const baseline = await sandboxBaseline({ arch });
     process.stderr.write(`Installing and starting ${zip}\n`);
-    const result = await sandbox(zip, { baseline });
-    process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result));
+    const result = await sandbox(zip, { arch, baseline });
+    // The author does not choose these: the archive of the day does.
+    const upgraded = result.upgraded?.length ? `  info    packages upgraded by the install: ${result.upgraded.join(', ')}\n` : '';
+    process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + upgraded);
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },
   arch(args) {

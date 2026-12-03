@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packagePlugin } from '../src/package.js';
-import { parseDns, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
+import { confirmed, parseTraffic, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
 
 const HELLO = new URL('../examples/hello', import.meta.url);
 
@@ -21,15 +21,39 @@ const pkg = (t, install, index) => {
 };
 const rules = ({ findings }) => findings.map((f) => `${f.rule} ${f.path ?? f.message.split('\n')[0]}`);
 
-test('parseDns lists each name looked up once, from queries only', () => {
+test('parseTraffic lists the names looked up and the addresses contacted, by name where a lookup gave one', () => {
   const capture = [
-    '10:00:00.1 eth0 Out IP 172.17.0.2.40000 > 8.8.8.8.53: 1+ A? API.Example.com. (33)',
-    '10:00:00.2 eth0 In  IP 8.8.8.8.53 > 172.17.0.2.40000: 1 1/0/0 A 93.184.216.34 (49)',
-    '10:00:00.3 eth0 Out IP 172.17.0.2.40001 > 8.8.8.8.53: 2+ AAAA? api.example.com. (33)',
-    '10:00:00.4 lo   In  IP 127.0.0.1.40002 > 127.0.0.53.53: 3+ [1au] A? radio.example.org. (46)',
+    '10:00:00.0 eth0  Out IP 172.17.0.2.39999 > 8.8.8.8.53: 9+ A? early.example.com. (35)',
+    '10:00:00.0 eth0  In  IP 8.8.8.8.53 > 172.17.0.2.39999: 9 1/0/0 A 192.0.2.9 (51)',
+    '10:00:00.1 eth0  Out IP 172.17.0.2.40000 > 8.8.8.8.53: 1+ A? API.Example.com. (33)',
+    '10:00:00.2 eth0  In  IP 8.8.8.8.53 > 172.17.0.2.40000: 1 2/0/0 CNAME api.cdn.net., A 93.184.216.34 (60)',
+    '10:00:00.3 eth0  Out IP 172.17.0.2.41000 > 93.184.216.34.443: Flags [S], seq 1, win 64240, options [mss 1460], length 0',
+    '10:00:00.4 eth0  Out IP 172.17.0.2.41001 > 203.0.113.7.8443: Flags [S], seq 1, win 64240, length 0',
+    '10:00:00.5 eth0  Out IP 172.17.0.2.5000 > 198.51.100.2.9999: UDP, length 10',
+    '10:00:00.6 eth0  In  IP 172.17.0.1.50000 > 172.17.0.2.3000: Flags [S], seq 1, length 0',
+    '10:00:00.7 lo    Out IP 127.0.0.1.40002 > 127.0.0.1.3000: Flags [S], seq 1, length 0',
+    '10:00:00.8 eth0  Out IP 172.17.0.2.5353 > 224.0.0.251.5353: 0 [1q] PTR (QM)? _x._tcp.local. (40)',
+    '10:00:00.9 eth0  Out IP 172.17.0.2.40003 > 8.8.8.8.53: Flags [S], seq 1, length 0',
+    '10:00:01.0 eth0  Out IP 172.17.0.2.40003 > 8.8.8.8.53: Flags [P.], seq 1:32, ack 1, win 502, length 31 4+ A? tcp.example.net. (29)',
+    '10:00:01.1 eth0  Out IP 172.17.0.2.41002 > 192.0.2.9.443: Flags [S], seq 1, length 0',
     'listening on any, link-type LINUX_SLL2',
   ].join('\n');
-  assert.deepEqual(parseDns(capture), ['api.example.com', 'radio.example.org']);
+  assert.deepEqual(parseTraffic(capture, 2),
+    ['api.example.com', '203.0.113.7', '198.51.100.2', 'tcp.example.net', 'early.example.com']);
+});
+
+test('a finding counts only when a second run shows it too; warnings stay', () => {
+  const first = [
+    { rule: 'G4.write', severity: 'error', message: 'adds /x', path: '/x' },
+    { rule: 'G5.stop', severity: 'error', message: 'it took 12 s to stop, more than 10' },
+    { rule: 'G4.network', severity: 'error', message: 'contacts a.example' },
+    { rule: 'G4.start', severity: 'warning', message: 'it did not start\nlog' },
+  ];
+  const second = [
+    { rule: 'G4.write', severity: 'error', message: 'adds /x', path: '/x' },
+    { rule: 'G5.stop', severity: 'error', message: 'it took 15 s to stop, more than 10' },
+  ];
+  assert.deepEqual(confirmed(first, second).map((f) => f.rule), ['G4.write', 'G5.stop', 'G4.start']);
 });
 
 test('a package without install.sh is refused before any container starts', async (t) => {
@@ -61,7 +85,23 @@ test('undeclared writes, units and hosts are reported', { skip }, async (t) => {
     'G4.service adds or changes the systemd unit x.service',
     'G4.write /etc/sudoers.d/x',
     'G4.network contacts example.com',
+    'G4.uninstall /etc/sudoers.d/x',
+    'G4.uninstall /etc/systemd/system/x.service',
   ]);
+});
+
+test('a plugin whose onStart waits on the network does not start with the network gone', { skip }, async (t) => {
+  const index = readFileSync(new URL('index.js', `${HELLO}/`), 'utf8').replace(
+    "  this.logger.info('Hello from hello_volumio');\n  return libQ.resolve();",
+    [
+      '  var defer = libQ.defer();',
+      "  var socket = require('net').connect(443, '1.1.1.1', function () { socket.end(); defer.resolve(); });",
+      '  socket.on(\'error\', function () { defer.resolve(); });',
+      '  return defer.promise;',
+    ].join('\n'),
+  );
+  const result = await sandbox(pkg(t, undefined, index), { baseline });
+  assert.ok(rules(result).includes('G5.offline with the network cut it did not start within 30 s'), rules(result).join('\n'));
 });
 
 test('a failing install.sh fails the install', { skip }, async (t) => {
@@ -75,4 +115,23 @@ test('a process the plugin leaves running after its stop is reported', { skip },
     "require('child_process').spawn('sleep', ['600'], { detached: true, stdio: 'ignore' }).unref();",
   );
   assert.deepEqual(rules(await sandbox(pkg(t, undefined, index), { baseline })), ['G5.leftover still running after the plugin stopped: sleep 600']);
+});
+
+test('two baseline runs merge into one, with a hash only where both wrote the same', async () => {
+  const { mergeBaselines } = await import('../src/sandbox.js');
+  const a = { changes: [{ kind: 'A', path: '/a' }], packages: [], packageFiles: [], hosts: ['x'], hashes: { '/a': '1', '/b': '2' }, faults: { restarts: 0, leftovers: ['p'] } };
+  const b = { changes: [{ kind: 'A', path: '/a' }, { kind: 'C', path: '/c' }], packages: [], packageFiles: [], hosts: ['y'], hashes: { '/a': '1', '/b': '3' }, faults: { restarts: 1, leftovers: [] } };
+  const merged = mergeBaselines(a, b);
+  assert.deepEqual(merged.changes.map((c) => c.path), ['/a', '/c']);
+  assert.deepEqual(merged.hashes, { '/a': '1', '/b': null });
+  assert.deepEqual(merged.hosts, ['x', 'y']);
+  assert.deepEqual(merged.faults, { restarts: 1, leftovers: ['p'] });
+});
+
+test('a package runs in the sandbox of the architecture it was built for', async () => {
+  const { sandboxArchOf } = await import('../src/sandbox.js');
+  assert.equal(sandboxArchOf('/out/hello-1.0.0-amd64.zip'), 'amd64');
+  assert.equal(sandboxArchOf('/out/hello-1.0.0-armhf.zip'), 'armhf');
+  assert.equal(sandboxArchOf('/out/hello.zip'), 'armhf');
+  assert.throws(() => sandboxArchOf('/out/hello-1.0.0-arm64.zip'), /No sandbox for arm64/);
 });
