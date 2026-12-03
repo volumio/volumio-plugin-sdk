@@ -36,10 +36,16 @@ test('parseTraffic lists the names looked up and the addresses contacted, by nam
     '10:00:00.9 eth0  Out IP 172.17.0.2.40003 > 8.8.8.8.53: Flags [S], seq 1, length 0',
     '10:00:01.0 eth0  Out IP 172.17.0.2.40003 > 8.8.8.8.53: Flags [P.], seq 1:32, ack 1, win 502, length 31 4+ A? tcp.example.net. (29)',
     '10:00:01.1 eth0  Out IP 172.17.0.2.41002 > 192.0.2.9.443: Flags [S], seq 1, length 0',
+    '10:00:01.2 eth0  Out IP 172.17.0.2.40005 > 8.8.8.8.53: 7+ A? deb.debian.org. (32)',
+    '10:00:01.3 eth0  In  IP 8.8.8.8.53 > 172.17.0.2.40005: 7 2/0/0 CNAME debian.map.fastlydns.net., A 151.101.2.132 (90)',
+    '10:00:01.4 eth0  Out IP 172.17.0.2.40006 > 8.8.8.8.53: 8+ A? debian.map.fastlydns.net. (42)',
+    '10:00:01.5 eth0  Out IP 172.17.0.2.68 > 172.17.255.255.67: BOOTP/DHCP, Request, length 300',
+    '10:00:01.6 eth0  Out IP 172.17.0.2.41003 > 172.17.0.1.8080: Flags [S], seq 1, length 0',
+    '10:00:01.7 eth0  Out IP 172.17.0.2.41004 > 192.168.1.20.9000: Flags [S], seq 1, length 0',
     'listening on any, link-type LINUX_SLL2',
   ].join('\n');
   assert.deepEqual(parseTraffic(capture, 2),
-    ['api.example.com', '203.0.113.7', '198.51.100.2', 'tcp.example.net', 'early.example.com']);
+    ['api.example.com', '203.0.113.7', '198.51.100.2', 'tcp.example.net', 'early.example.com', 'deb.debian.org']);
 });
 
 test('a finding counts only when a second run shows it too; warnings stay', () => {

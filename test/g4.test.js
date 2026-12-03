@@ -224,3 +224,17 @@ test('uninstall must take away what the install added, packages included', () =>
   assert.deepEqual(rules(g4Uninstall(manifest, run, { ...after, error: 'timed out' })), ['G4.uninstall Volumio could not uninstall it: timed out']);
   assert.deepEqual(g4Uninstall(manifest, run, { packages: [], changes: [] }), []);
 });
+
+test('the category folders Volumio keeps after an uninstall are not the plugin\'s', () => {
+  const run = { ...empty, changes: parseDiff('C /data\nA /data/plugins/user_interface\nA /data/plugins/user_interface/hello\nA /data/configuration/user_interface\nA /data/configuration/user_interface/hello') };
+  const after = { packages: [], changes: parseDiff('C /data\nA /data/plugins/user_interface\nA /data/configuration/user_interface') };
+  assert.deepEqual(g4Uninstall(manifest, run, after), []);
+});
+
+test('the system clock, the x86 kiosk and its web UI are Volumio\'s, not the plugin\'s', () => {
+  const run = {
+    ...empty, changes: parseDiff('A /data/volumiokiosk\nA /data/volumiokiosk/Default\nA /data/volumiokiosk/Default/Cookies'),
+    hosts: ['0.debian.pool.ntp.org', '3.debian.pool.ntp.org', 'vbstats.vercel.app', 'public.profitwell.com', 'mix.volumio.org', 'evil.pool.ntp.org.example'],
+  };
+  assert.deepEqual(rules(g4(manifest, run)), ['G4.network contacts evil.pool.ntp.org.example']);
+});

@@ -36,7 +36,9 @@ const ALWAYS = ['/tmp', '/run', '/var/log', '/data/temp', '/data/telemetry',
   // Caches of the tools install.sh runs: npm and pip downloads, which G2 reads install.sh for.
   '/root/.npm', '/root/.cache', '/root/.wget-hsts', '/root/.config/configstore', '/home/volumio/.npm', '/home/volumio/.cache',
   // PulseAudio's client state, written by whatever uses libpulse as root.
-  '/root/.config/pulse'];
+  '/root/.config/pulse',
+  // The x86 image shows the web UI in a kiosk browser, whose profile changes at random times.
+  '/data/volumiokiosk'];
 export const ACCOUNT_FILES = ['passwd', 'shadow', 'group', 'gshadow'].map((f) => `/etc/${f}`);
 // Judged by their entries, not as files: the account files with their backups and lock, the
 // alternatives, and plugins.json.
@@ -44,7 +46,9 @@ const BY_ENTRY = [...ACCOUNT_FILES, ...ACCOUNT_FILES.map((f) => `${f}-`), '/etc/
 // Hosts the backend calls at random times (updates, telemetry, Volumio's cloud API, TuneIn's
 // directory for its own radio source), and apt's archives: what apt installs is judged by G4.apt.
 const ALWAYS_HOSTS = ['pushupdates.volumio.org', 'updater2.volumio.org', 'api.mixpanel.com', 'time.is', 'prod.vlmapi.io', 'opml.radiotime.com',
-  'archive.raspberrypi.com', 'archive.raspbian.org', 'raspbian.raspberrypi.org', 'deb.debian.org', 'security.debian.org'];
+  'archive.raspberrypi.com', 'archive.raspbian.org', 'raspbian.raspberrypi.org', 'deb.debian.org', 'security.debian.org',
+  // The system clock (ntpsec), and the analytics of the web UI the x86 kiosk shows.
+  '*.pool.ntp.org', 'vbstats.vercel.app', 'public.profitwell.com', 'mix.volumio.org'];
 // Bookworm merges /bin, /sbin and /lib into /usr: dpkg lists /bin/bzip2 where docker diff shows /usr/bin/bzip2.
 const MERGED = /^\/(bin|sbin|lib|lib32|lib64|libx32)(\/|$)/;
 export const canonical = (path) => path.replace(MERGED, '/usr/$1$2');
@@ -181,7 +185,7 @@ export function g4(manifest, run, { baseline } = {}) {
   ]);
   const ownEntry = `${manifest.type}.${manifest.id}`;
   const pluginsJson = minus(run.pluginsJson ?? [], baseline?.pluginsJson).filter((k) => k !== ownEntry);
-  const hosts = minus(run.hosts, [...(baseline?.hosts ?? []), ...ALWAYS_HOSTS]);
+  const hosts = minus(run.hosts, baseline?.hosts).filter((h) => !ALWAYS_HOSTS.some((pattern) => hostMatches(h, pattern)));
   return [
     ...newPackages(run, baseline).filter((p) => !declared.system.apt.includes(p)).map((p) =>
       finding('G4.apt', `installs the package ${p}`, 'Add it to system.apt')),
@@ -221,7 +225,9 @@ export function g4Uninstall(manifest, run, after, { baseline } = {}) {
   if (after.error) return [finding('G4.uninstall', `Volumio could not uninstall it: ${after.error}`, 'Run uninstall.sh on a device and read its output')];
   const own = ownFolders(manifest);
   const left = leaves(after.changes).map((c) => `${c.kind} ${c.path}`);
-  const kept = pluginChanges(manifest, run, baseline).filter((c) => !underAny(c.path, own) && left.includes(`${c.kind} ${c.path}`));
+  // Volumio keeps the category folders (/data/plugins/<type>) the install created on the way.
+  const volumios = (c) => underAny(c.path, own) || (c.kind === 'A' && own.some((root) => under(root, c.path)));
+  const kept = pluginChanges(manifest, run, baseline).filter((c) => !volumios(c) && left.includes(`${c.kind} ${c.path}`));
   return [
     ...topmost(kept).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path)),
     ...newPackages(run, baseline).filter((p) => after.packages.includes(p)).map((p) =>
