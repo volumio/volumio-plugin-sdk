@@ -122,7 +122,7 @@ G4 boots a real Volumio release in a container, installs the plugin package thro
 | `G4.service` | Every systemd unit the plugin adds, of any type, is in `system.services` |
 | `G4.write` | Every path the plugin adds or changes outside its own folders is in `system.writes`, by its full path for a file that ships. A folder that ships cannot be declared, and nothing that ships may be deleted. A drop-in or link on a unit that ships is a write. Account files, alternatives and `plugins.json` are judged by entry |
 | `G4.network` | Every name looked up, and every address connected to, is in `network` |
-| `G4.uninstall` | Uninstalling removes what the install added: files, units and packages, and puts back what it changed |
+| `G4.uninstall` | Uninstalling removes the files and units the install added, and puts back what it changed. Packages stay: another plugin may need them |
 | `G5.stop` | The plugin stops within 10 seconds, with the network gone |
 | `G5.leftover` | No process the plugin started keeps running after it stopped |
 | `G5.offline` | With the network gone (new connections out dropped), the plugin still starts within 30 seconds |

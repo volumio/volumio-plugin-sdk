@@ -215,11 +215,12 @@ export function g4(manifest, run, { baseline } = {}) {
 const LEFT = { A: '', C: ' changed', D: ' deleted' };
 
 /**
- * G4.uninstall: what the install added that is still there after Volumio uninstalled the plugin.
- * Volumio removes the plugin's own folders itself.
+ * G4.uninstall: the files and units the install added or changed that are still there after Volumio
+ * uninstalled the plugin. Volumio removes the plugin's own folders itself. Packages stay: another
+ * plugin may need the same one.
  * @param {Observation} run  the sandbox with the plugin installed, as g4() judged it
- * @param {{ changes: Change[], packages: string[], error?: string }} after  docker diff after the
- *   uninstall, less files back to their content in the image; packages new at the install, still there
+ * @param {{ changes: Change[], error?: string }} after  docker diff after the uninstall, less files
+ *   back to their content in the image
  */
 export function g4Uninstall(manifest, run, after, { baseline } = {}) {
   if (after.error) return [finding('G4.uninstall', `Volumio could not uninstall it: ${after.error}`, 'Run uninstall.sh on a device and read its output')];
@@ -228,9 +229,5 @@ export function g4Uninstall(manifest, run, after, { baseline } = {}) {
   // Volumio keeps the category folders (/data/plugins/<type>) the install created on the way.
   const volumios = (c) => underAny(c.path, own) || (c.kind === 'A' && own.some((root) => under(root, c.path)));
   const kept = pluginChanges(manifest, run, baseline).filter((c) => !volumios(c) && left.includes(`${c.kind} ${c.path}`));
-  return [
-    ...topmost(kept).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path)),
-    ...newPackages(run, baseline).filter((p) => after.packages.includes(p)).map((p) =>
-      finding('G4.uninstall', `leaves the package ${p} installed`, 'Remove it in uninstall.sh')),
-  ];
+  return topmost(kept).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path));
 }

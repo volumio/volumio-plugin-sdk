@@ -208,26 +208,25 @@ test('dpkgWindows reads the runs of dpkg from its log, in seconds since the epoc
   assert.deepEqual(dpkgWindows(log, '+0100')[0], [t('09:00:01'), t('09:00:04')]);
 });
 
-test('uninstall must take away what the install added, packages included', () => {
+test('uninstall must take away the files and units the install added; packages stay', () => {
   const run = {
     ...empty, packages: ['jq', 'libjq1'], autoPackages: ['libjq1'], packageFiles: ['/usr/bin/jq'],
     changes: parseDiff(['C /opt', 'A /opt/x', 'A /opt/x/a', 'C /boot', 'C /boot/config.txt', 'C /usr/bin', 'A /usr/bin/jq',
       'C /etc/systemd/system', 'A /etc/systemd/system/x.service', 'A /data/plugins/user_interface/hello/index.js', 'C /etc/passwd'].join('\n')),
   };
   const after = {
-    packages: ['jq', 'libjq1'],
     changes: parseDiff('C /opt\nA /opt/x\nA /opt/x/a\nC /etc/systemd/system\nA /etc/systemd/system/x.service\nC /usr/bin\nA /usr/bin/jq\nC /etc/passwd'),
   };
   assert.deepEqual(rules(g4Uninstall(manifest, run, after)), [
-    'G4.uninstall leaves /opt/x', 'G4.uninstall leaves /etc/systemd/system/x.service', 'G4.uninstall leaves the package jq installed',
+    'G4.uninstall leaves /opt/x', 'G4.uninstall leaves /etc/systemd/system/x.service',
   ]);
   assert.deepEqual(rules(g4Uninstall(manifest, run, { ...after, error: 'timed out' })), ['G4.uninstall Volumio could not uninstall it: timed out']);
-  assert.deepEqual(g4Uninstall(manifest, run, { packages: [], changes: [] }), []);
+  assert.deepEqual(g4Uninstall(manifest, run, { changes: [] }), []);
 });
 
 test('the category folders Volumio keeps after an uninstall are not the plugin\'s', () => {
   const run = { ...empty, changes: parseDiff('C /data\nA /data/plugins/user_interface\nA /data/plugins/user_interface/hello\nA /data/configuration/user_interface\nA /data/configuration/user_interface/hello') };
-  const after = { packages: [], changes: parseDiff('C /data\nA /data/plugins/user_interface\nA /data/configuration/user_interface') };
+  const after = { changes: parseDiff('C /data\nA /data/plugins/user_interface\nA /data/configuration/user_interface') };
   assert.deepEqual(g4Uninstall(manifest, run, after), []);
 });
 

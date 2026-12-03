@@ -321,20 +321,17 @@ async function faultRun(socket, name, box, plugin, { running, unitsBefore }, res
   }
 }
 
-/** Uninstalls the plugin and records what is left: docker diff, less files back as they ship, and new packages still there. */
-async function uninstallRun(socket, name, image, platform, plugin, before, timeouts) {
+/** Uninstalls the plugin and records what is left: docker diff, less files back as they ship. */
+async function uninstallRun(socket, name, image, platform, plugin, timeouts) {
   const error = await uninstallPlugin(socket, plugin, timeouts.uninstall).then(() => undefined, (e) => e.message);
-  if (error) return { changes: [], packages: [], error };
+  if (error) return { changes: [], error };
   const changes = parseDiff(docker('diff', name));
   // A file put back as it ships still shows as changed: compare it with the image.
   const changedFiles = leaves(changes).filter((c) => c.kind === 'C').map((c) => c.path);
   const now = hashesOf(name, changedFiles);
   const shipped = imageHashesOf(image, platform, changedFiles);
   const restored = new Set(changedFiles.filter((p) => now[p] && now[p] === shipped[p]));
-  return {
-    changes: changes.filter((c) => !restored.has(canonical(c.path))),
-    packages: [...packagesOf(name).keys()].filter((p) => !before.packages.has(p)),
-  };
+  return { changes: changes.filter((c) => !restored.has(canonical(c.path))) };
 }
 
 /**
@@ -368,7 +365,7 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
       const faults = started
         ? await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts)
         : { restarts: restartsOf(name) - restartsAtStart, leftovers: [], started: false };
-      const uninstalled = await uninstallRun(socket, name, image, platform, plugin, before, timeouts);
+      const uninstalled = await uninstallRun(socket, name, image, platform, plugin, timeouts);
       return { ...observed, faults, started, log, uninstalled };
     } finally {
       socket.close();
