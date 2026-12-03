@@ -116,7 +116,9 @@ const until = async (check, timeout, what) => {
 
 // As tcpdump -n prints them: a DNS question (5+ A? example.com. (29)), its answer
 // (5 2/0/0 CNAME x., A 1.2.3.4 (60)), and a packet out (IP 172.17.0.2.40000 > 93.184.216.34.443:).
-const QUERY = /(\d+)\S* (?:\[[^\]]*\] )*(?:A|AAAA)\? (\S+?)\.? \(/;
+const QUERY = /(\d+)\S* (?:\[[^\]]*\] )*(?:A|AAAA|SRV)\? (\S+?)\.? \(/;
+// An SRV question (_http._tcp.deb.debian.org) asks for a service of the host beneath its labels.
+const hostAsked = (name) => name.toLowerCase().replace(/^(_[^.]+\.)+/, '');
 const ANSWER = /: (\d+)\S*(?: [A-Za-z]+)? \d+\/\d+\/\d+ (.*) \(\d+\)$/;
 const PACKET = / IP6? \S+ > (\S+)\.(\d+): /;
 // Loopback, private networks (Docker's own included), link-local, multicast and broadcast: nothing
@@ -131,22 +133,22 @@ export function parseTraffic(text, since = 0) {
   const all = lines(text);
   const questions = new Map();
   const names = new Map();
-  // A CNAME target (debian.map.fastlydns.net) a resolver then looks up is still the name asked first.
+  // A CNAME or SRV target (debian.map.fastlydns.net) a resolver then looks up is still the name asked first.
   const aliases = new Map();
   const nameOf = (host, seen = new Set()) => (aliases.has(host) && !seen.has(host) ? nameOf(aliases.get(host), seen.add(host)) : host);
   for (const line of all) {
     const query = line.match(QUERY);
-    if (query) questions.set(query[1], query[2].toLowerCase());
+    if (query) questions.set(query[1], hostAsked(query[2]));
     const answer = !query && line.match(ANSWER);
     if (answer && questions.has(answer[1])) {
       const asked = questions.get(answer[1]);
-      for (const [, target] of answer[2].matchAll(/(?:^|, )CNAME ([^,\s]+?)\.?(?=,|$)/g)) if (target.toLowerCase() !== asked) aliases.set(target.toLowerCase(), asked);
+      for (const [, target] of answer[2].matchAll(/(?:^|, )(?:CNAME|SRV) ([^,\s:]+?)\.?(?=,|:|$)/g)) if (target.toLowerCase() !== asked) aliases.set(target.toLowerCase(), asked);
       for (const [, address] of answer[2].matchAll(/(?:^|, )(?:A|AAAA) ([^,\s]+)/g)) names.set(address, asked);
     }
   }
   const hosts = all.slice(since).filter((line) => !line.includes(' In ')).map((line) => {
     const query = line.match(QUERY);
-    if (query) return nameOf(query[2].toLowerCase());
+    if (query) return nameOf(hostAsked(query[2]));
     const packet = line.match(PACKET);
     // DNS is judged by its questions; port 53 is only where they go.
     if (!packet || packet[2] === '53' || LOCAL.test(packet[1])) return undefined;

@@ -48,6 +48,18 @@ test('parseTraffic lists the names looked up and the addresses contacted, by nam
     ['api.example.com', '203.0.113.7', '198.51.100.2', 'tcp.example.net', 'early.example.com', 'deb.debian.org']);
 });
 
+test('parseTraffic names an SRV target, and the host it serves, by the host the SRV question asked for', () => {
+  // apt asks deb.debian.org for its _http._tcp service, then looks up and contacts the target.
+  const capture = [
+    '10:00:00.0 eth0  Out IP 172.17.0.2.40000 > 8.8.8.8.53: 3+ [1au] SRV? _http._tcp.deb.debian.org. (55)',
+    '10:00:00.1 eth0  In  IP 8.8.8.8.53 > 172.17.0.2.40000: 3 1/0/1 SRV debian.map.fastlydns.net.:80 10 1 (99)',
+    '10:00:00.2 eth0  Out IP 172.17.0.2.40001 > 8.8.8.8.53: 4+ A? debian.map.fastlydns.net. (42)',
+    '10:00:00.3 eth0  In  IP 8.8.8.8.53 > 172.17.0.2.40001: 4 1/0/0 A 151.101.2.132 (58)',
+    '10:00:00.4 eth0  Out IP 172.17.0.2.41000 > 151.101.2.132.80: Flags [S], seq 1, length 0',
+  ].join('\n');
+  assert.deepEqual(parseTraffic(capture), ['deb.debian.org']);
+});
+
 test('a finding counts only when a second run shows it too; warnings stay', () => {
   const first = [
     { rule: 'G4.write', severity: 'error', message: 'adds /x', path: '/x' },
