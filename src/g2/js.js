@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { extname, join, posix } from 'node:path';
 import { Linter } from 'eslint';
 import { rule, staticString } from './rule.js';
+import { controllerRule } from './controller.js';
 import { scannedFiles } from '../ships.js';
 import { SUDO_STDIN_FIX } from './sudo.js';
 import { severityFor } from '../severity.js';
@@ -96,6 +97,40 @@ const modulesOf = (sources, main) => {
   return seen;
 };
 
+// The controller is the class main exports. TypeScript plugins keep it a file away: one require or re-export is followed.
+const MAX_HOPS = 1;
+
+const controllerOf = (code, file) => {
+  const out = { exports: [], methods: [] };
+  verify(code, file, { controller: controllerRule(out) });
+  return out;
+};
+
+// ponytail: a controller the gate cannot resolve (a computed export, a deeper chain) gives no finding: no matching by method name alone.
+/** The async methods Volumio calls that main's exported controller declares. */
+const asyncMethods = (sources, main) => {
+  const collected = new Map();
+  const infoOf = (file) => {
+    if (!collected.has(file)) collected.set(file, controllerOf(sources.get(file), file));
+    return collected.get(file);
+  };
+  const visit = (file, hops) => {
+    if (!sources.has(file)) return [];
+    const info = infoOf(file);
+    return info.exports.flatMap((exported) => {
+      if (exported.local) return info.methods.filter((m) => m.owner === exported.local).map((m) => ({ ...m, file }));
+      const target = hops < MAX_HOPS && exported.spec.startsWith('.') ? resolveFrom(sources, file, exported.spec) : undefined;
+      return target ? visit(target, hops + 1) : [];
+    });
+  };
+  return visit(posix.normalize(main), 0);
+};
+
+const asyncFinding = (m) => ({
+  rule: 'G2.js.async-method', severity: severityFor('G2.js.async-method'), file: m.file, line: m.line,
+  message: `${m.name} is async: Volumio waits on a kew promise`, fix: FIXES['G2.js.async-method'],
+});
+
 /**
  * G2 JavaScript checks on every JavaScript file of a plugin that ships, dependencies excluded.
  * @param {string} dir
@@ -104,5 +139,6 @@ const modulesOf = (sources, main) => {
 export function lintDir(dir, main = 'index.js') {
   const sources = new Map(scannedFiles(dir).filter((file) => JS.has(extname(file))).map((file) => [file, readFileSync(join(dir, file), 'utf8')]));
   const modules = modulesOf(sources, main);
-  return [...sources].flatMap(([file, code]) => lintSource(code, file, { module: modules.has(file) }));
+  const found = [...sources].flatMap(([file, code]) => lintSource(code, file, { module: modules.has(file) }));
+  return [...found, ...asyncMethods(sources, main).map(asyncFinding)];
 }

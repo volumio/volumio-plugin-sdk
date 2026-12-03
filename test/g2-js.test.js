@@ -181,16 +181,53 @@ test('import, import() and export from of Volumio code are caught', () => {
   assert.deepEqual(rules(code, 'index.mjs'), ['G2.js.volumio-require:1', 'G2.js.volumio-require:2', 'G2.js.volumio-require:3']);
 });
 
-test('an async method Volumio calls is caught, in a prototype assignment or a class', () => {
+// A plugin folder holding these files, with the controller's async methods found from package.json main.
+const asyncIn = (files, main = 'index.js') => {
+  const dir = mkdtempSync(join(tmpdir(), 'async-'));
+  for (const [name, code] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), code);
+  }
+  return lintDir(dir, main).filter((f) => f.rule === 'G2.js.async-method').map((f) => `${f.file}:${f.line}`);
+};
+
+test('an async method Volumio calls on the controller is caught; one on a helper class is not', () => {
   const code = [
+    'class Helper { async search() {} async stop() {} }',
+    'function Plugin() {}',
     'Plugin.prototype.onStart = async function () {};',
     'Plugin.prototype.getUIConfig = async () => ({});',
-    'class P {\n  async onStop() {}\n  async handleBrowseUri(uri) {}\n}',
+    'Plugin.prototype.fetchAll = async function () {};',
+    'Plugin.prototype.onStop = function () {};',
+    'Helper.prototype.pause = async function () {};',
+    'module.exports = Plugin;',
   ].join('\n');
-  assert.deepEqual(rules(code), ['G2.js.async-method:1', 'G2.js.async-method:2', 'G2.js.async-method:4', 'G2.js.async-method:5']);
+  assert.deepEqual(asyncIn({ 'index.js': code }), ['index.js:3', 'index.js:4']);
 });
 
-test('an async helper, a sync lifecycle method and a non-async prototype method are fine', () => {
-  const code = 'class P {\n  async fetchAll() {}\n  onStart() {}\n}\nP.prototype.helper = async function () {};\nP.prototype.onStop = function () {};';
-  assert.deepEqual(rules(code), []);
+test('a controller exported as a class', () => {
+  const code = 'class Other { async search() {} }\nclass Plugin {\n  async onStop() {}\n  async fetchAll() {}\n  onStart() {}\n}\nmodule.exports = Plugin;';
+  assert.deepEqual(asyncIn({ 'index.js': code }), ['index.js:3']);
+  assert.deepEqual(asyncIn({ 'index.js': 'module.exports = class {\n  async handleBrowseUri() {}\n};' }), ['index.js:2']);
+  assert.deepEqual(asyncIn({ 'index.js': 'export default class Plugin {\n  async search() {}\n}' }, 'index.js'), ['index.js:2']);
+});
+
+test('a controller exported through exports.default, as TypeScript compiles it', () => {
+  const code = '"use strict";\nObject.defineProperty(exports, "__esModule", { value: true });\nclass Plugin {\n  async explodeUri() {}\n}\nclass Helper {\n  async search() {}\n}\nexports.default = Plugin;';
+  assert.deepEqual(asyncIn({ 'index.js': code }), ['index.js:4']);
+});
+
+test('index.js requiring a dist file: the controller is found one file away', () => {
+  const dist = 'class Plugin {\n  async onStart() {}\n}\nclass Helper {\n  async stop() {}\n}\nmodule.exports = Plugin;';
+  assert.deepEqual(asyncIn({ 'index.js': "module.exports = require('./dist/index');", 'dist/index.js': dist }), ['dist/index.js:2']);
+  const ts = "const m = __importDefault(require('./dist/index'));\nmodule.exports = m.default;";
+  const distDefault = 'class Plugin {\n  async onStop() {}\n}\nexports.default = Plugin;';
+  assert.deepEqual(asyncIn({ 'index.js': ts, 'dist/index.js': distDefault }), ['dist/index.js:2']);
+});
+
+test('a controller the gate cannot resolve gives no finding', () => {
+  const methods = 'class Plugin {\n  async onStart() {}\n}\n';
+  assert.deepEqual(asyncIn({ 'index.js': `${methods}module.exports = makePlugin(Plugin);` }), []);
+  assert.deepEqual(asyncIn({ 'index.js': `${methods}module.exports = require(name);` }), []);
+  assert.deepEqual(asyncIn({ 'index.js': methods }), []);
 });

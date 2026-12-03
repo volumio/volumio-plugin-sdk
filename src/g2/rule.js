@@ -14,14 +14,6 @@ const ROUTER = new Set(['commandRouter', 'coreCommand']);
 // Volumio's own code is off limits, except the one module plugins may load.
 const ALLOWED_VOLUMIO_MODULE = '/volumio/node_modules/v-conf';
 const isVolumioCode = (path) => (path === '/volumio' || path.startsWith('/volumio/')) && path !== ALLOWED_VOLUMIO_MODULE;
-// Methods Volumio calls and waits on as a kew promise: an async function returns a native one.
-const VOLUMIO_METHODS = new Set([
-  'onVolumioStart', 'onStart', 'onStop', 'onVolumioShutdown', 'onVolumioReboot', 'onRestart', 'onInstall', 'onUninstall',
-  'getUIConfig', 'getConfigurationFiles', 'setUIConfig', 'getConf', 'setConf',
-  'handleBrowseUri', 'explodeUri', 'search', 'clearAddPlayTrack', 'stop', 'pause', 'resume', 'seek', 'next', 'previous', 'goto',
-  'getAlbumArt', 'prefetch',
-]);
-const isAsyncFunction = (node) => (node?.type === 'FunctionExpression' || node?.type === 'ArrowFunctionExpression') && node.async;
 const keyOf = (node) => (node.computed ? node.property.value : node.property.name);
 const isMember = (node, object, props) =>
   node?.type === 'MemberExpression' && node.object.type === 'Identifier' && node.object.name === object && props.has(keyOf(node));
@@ -51,7 +43,6 @@ export const rule = {
       'G2.js.console-log': 'console.log bypasses the Volumio logger',
       'G2.shell.sudo-stdin': 'sudo is given a password on stdin',
       'G2.js.volumio-require': "'{{name}}' is Volumio's own code, which a plugin must not load",
-      'G2.js.async-method': '{{name}} is async: Volumio waits on a kew promise',
       'G2.js.dynamic-import': "import('{{name}}') hides which of its functions runs",
     },
   },
@@ -161,9 +152,6 @@ export const rule = {
       },
       ExportAllDeclaration: (node) => checkVolumioPath(node, node.source),
       ExportNamedDeclaration: (node) => node.source && checkVolumioPath(node, node.source),
-      MethodDefinition(node) {
-        if (!node.computed && node.key.type === 'Identifier' && node.value.async && VOLUMIO_METHODS.has(node.key.name)) report(node, 'G2.js.async-method', { name: node.key.name });
-      },
       ImportExpression(node) {
         checkVolumioPath(node, node.source);
         const name = staticString(node.source);
@@ -194,8 +182,6 @@ export const rule = {
         if (node.left.type === 'ObjectPattern' && isModule(node.right)) reportPattern(node.left);
         if (node.left.type === 'MemberExpression' && isModule(node.right) && typeof keyOf(node.left) === 'string') heldProps.add(keyOf(node.left));
         const target = node.left;
-        const proto = target.type === 'MemberExpression' && target.object.type === 'MemberExpression' && keyOf(target.object) === 'prototype';
-        if (proto && isAsyncFunction(node.right) && VOLUMIO_METHODS.has(keyOf(target))) report(node, 'G2.js.async-method', { name: keyOf(target) });
         if (target.type === 'MemberExpression' && target.object.type === 'MemberExpression' && ROUTER.has(keyOf(target.object))) {
           report(node, 'G2.js.command-router-override', { name: keyOf(target) });
         }
