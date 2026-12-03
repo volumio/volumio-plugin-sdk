@@ -11,13 +11,13 @@ import { gitleaksVersion } from '../src/g2/secrets.js';
 import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
-import { comparedByPath, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
+import { SANDBOX_ARCHES, comparedByPath, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
   volumio-plugin check [plugin-dir ...] [--built] [--json]
   volumio-plugin package [plugin-dir] [--out <dir>] [--report-only]
-  volumio-plugin arch [plugin-dir]
+  volumio-plugin arch [plugin-dir] [--sandbox]
   volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
@@ -177,8 +177,11 @@ const commands = {
     process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + upgraded);
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },
+  // --sandbox: only the architectures that have a G4/G5 sandbox.
   arch(args) {
-    process.stdout.write(`${JSON.stringify(declaredArches(parse(args).positionals[0] ?? '.'))}\n`);
+    const { values, positionals: [dir = '.'] } = parse(args, { sandbox: { type: 'boolean' } });
+    const arches = declaredArches(dir).filter((arch) => !values.sandbox || SANDBOX_ARCHES.includes(arch));
+    process.stdout.write(`${JSON.stringify(arches)}\n`);
     return 0;
   },
 };

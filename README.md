@@ -89,7 +89,9 @@ jobs:
       path: .   # plugin folder inside the repository
 ```
 
-It runs one build per architecture the manifest declares (`volumio-plugin arch`), each through `scripts/build.sh`, in the Volumio build container: Debian Bookworm, Node 20, ShellCheck from Bookworm, gitleaks pinned by version and sha256, under QEMU for ARM. The gate findings also go to the run summary, and the zips are uploaded as `<artifact>-<arch>` (`artifact` defaults to `plugin`). With `report-only: true`, gate errors are reported without failing the build; a build that cannot run still fails. Run the same build locally with Docker:
+It runs one build per architecture the manifest declares (`volumio-plugin arch`), each through `scripts/build.sh`, in the Volumio build container: Debian Bookworm, Node 20, ShellCheck from Bookworm, gitleaks pinned by version and sha256, under QEMU for ARM. Then each armhf and amd64 package runs in the G4/G5 sandbox of its architecture (an arm64 one has none). A last job, on a clean runner, adds the sandbox's findings to the provenance. The gate findings also go to the run summary, and the zips are uploaded as `<artifact>-<arch>` (`artifact` defaults to `plugin`). With `report-only: true`, gate errors are reported without failing the build; a build that cannot run still fails.
+
+The sandbox job runs the plugin as root on its runner, so it gets no token and hands over only its result. The last job uses the build's files only when they match the sha256 the build job recorded, and keeps only G4 and G5 findings from the result. A plugin can still fake its own G4/G5 result, but not the zip, its sha256 or G1–G3. Use `<artifact>-<arch>`: `-build` holds the package before the sandbox, and `-sandbox` holds the sandbox's raw result. A job that uploads to a store runs after the last one and is the only one with `id-token`. Run the same build locally with Docker:
 
 ```bash
 [REPORT_ONLY=true] scripts/build.sh <plugin-dir> <armhf|amd64|arm64> [out-dir]
@@ -101,7 +103,7 @@ A repository with one plugin per top-level folder, like `volumio-plugins-sources
 
 - `<id>-<version>-<arch>.zip`: for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible
 - `<zip>.sha256`
-- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), every gate finding
+- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), every gate finding. The reusable workflow adds the G4/G5 findings to `gates`, counts them in `gates.errors` and `gates.warnings`, and sets `gates.sandbox` to `{ "volumio": "<release>" }`, or to `null` for an architecture without a sandbox
 
 It prints the findings, the zip and its sha256 on stdout (npm's output goes to stderr), and exits 1 when a gate finds an error, unless `--report-only` is given. A build that cannot run (a failing `npm install` or `npm run build`) exits 1 either way.
 
