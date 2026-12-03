@@ -1,0 +1,41 @@
+# Publishes the sandbox images that src/sandbox.js pins by digest: the Volumio release that
+# scripts/sandbox-image.sh pins, one tag per architecture, ghcr.io/volumio/volumio-sandbox:<version>-<arch>.
+# It runs from any branch that changes the script, so a pull request can pin what it published:
+# a later push to the same tag never changes what a digest names.
+name: Publish sandbox image
+
+on:
+  push:
+    paths:
+      - scripts/sandbox-image.sh
+      - scripts/publish-sandbox-image.sh
+      - .github/workflows/sandbox-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # armhf builds natively on 64-bit ARM: under emulation systemd does not boot.
+          - { arch: armhf, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The image build needs about 15 GB; the runner keeps about 14 GB free.
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - env:
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/publish-sandbox-image.sh "$ARCH"
