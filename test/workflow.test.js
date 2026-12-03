@@ -9,7 +9,7 @@ test('the reusable workflow builds with the SDK of its own commit, which no call
   const workflow = read('.github/workflows/build.yml');
   assert.doesNotMatch(workflow, /sdk-ref/);
   const refs = [...workflow.matchAll(/repository: volumio\/volumio-plugin-sdk\n(?:\s+#.*\n)*\s+ref: (.+)/g)].map((m) => m[1]);
-  assert.equal(refs.length, 4);
+  assert.equal(refs.length, 5);
   assert.ok(refs.every((ref) => ref.startsWith('${{ job.workflow_sha ||')), refs.join(', '));
 });
 

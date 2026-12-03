@@ -59,11 +59,6 @@ jobs:
   build:
     needs: plan
     runs-on: ubuntu-24.04
-    # One key per architecture: each matrix job sets only its own.
-    outputs:
-      armhf: ${{ steps.sums.outputs.armhf }}
-      amd64: ${{ steps.sums.outputs.amd64 }}
-      arm64: ${{ steps.sums.outputs.arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -88,13 +83,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
           REPORT_ONLY: ${{ inputs.report-only }}
         run: sdk/scripts/build.sh "$PLUGIN_PATH" "$ARCH" dist-plugin
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 20
-      - id: sums
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: echo "$ARCH=$(node sdk/scripts/provenance.js sums dist-plugin)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -102,9 +90,38 @@ jobs:
           path: dist-plugin/
           if-no-files-found: error
 
+  # The sha256 of every file each build left, read before the sandbox job, which runs the plugin as
+  # root, starts. No code of the plugin runs here; the gates job checks the files against them.
+  sums:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ inputs.artifact }}-*-build
+          path: builds
+      - id: sums
+        env:
+          ARTIFACT: ${{ inputs.artifact }}
+          ARCHES: ${{ needs.plan.outputs.arch }}
+        run: echo "sums=$(node sdk/scripts/provenance.js sums builds "$ARTIFACT" "$ARCHES")" >> "$GITHUB_OUTPUT"
+
   # G4 and G5: the package in a Volumio release booted in a container (README, "G4 and G5: sandbox").
   sandbox:
-    needs: [plan, build]
+    needs: [plan, sums]
     if: needs.plan.outputs.sandbox != '[]'
     permissions: {}
     runs-on: ${{ matrix.arch == 'armhf' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -140,8 +157,8 @@ jobs:
 
   # A clean runner: checks the build's files, adds G4/G5 to the provenance, uploads the result.
   gates:
-    needs: [plan, build, sandbox]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sandbox.result != 'failure' }}
+    needs: [plan, sums, sandbox]
+    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox.result != 'failure' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -170,7 +187,7 @@ jobs:
           name: ${{ inputs.artifact }}-${{ matrix.arch }}-sandbox
           path: sandbox
       - env:
-          SUMS: ${{ needs.build.outputs[matrix.arch] }}
+          SUMS: ${{ needs.sums.outputs.sums }}
           ARCH: ${{ matrix.arch }}
         run: node sdk/scripts/provenance.js sandbox dist-plugin "$ARCH" "$SUMS" sandbox/sandbox.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

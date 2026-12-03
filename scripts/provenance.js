@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The steps of the reusable workflow that read or complete the provenance (src/provenance.js).
-//   sums <dir>                            sha256 of each file, as one line of JSON (a job output)
-//   sandbox <dir> <arch> <sums-json> [result]   checks the build's files, adds the sandbox's result, rewrites the provenance
+//   sums <dir> <artifact> <arches-json>          sha256 of each file of each <dir>/<artifact>-<arch>-build, by arch, as one line of JSON
+//   sandbox <dir> <arch> <sums-json> [result]    checks the build's files, adds the sandbox's result, rewrites the provenance
 //   verdict <dir>                         prints the sandbox findings; exits 1 on a gate error unless REPORT_ONLY=true
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,10 +28,13 @@ const readResult = (file) => {
 };
 
 const commands = {
-  sums: (dir) => process.stdout.write(`${JSON.stringify(fileSums(dir))}\n`),
+  sums: (dir, artifact, arches) => {
+    const sums = Object.fromEntries(JSON.parse(arches).map((arch) => [arch, fileSums(join(dir, `${artifact}-${arch}-build`))]));
+    process.stdout.write(`${JSON.stringify(sums)}\n`);
+  },
   // arch is the job's own, not what the provenance says: a result is required wherever a sandbox exists.
   sandbox: (dir, arch, sums, resultFile) => {
-    const { file, provenance } = checkBuild(dir, JSON.parse(sums), arch);
+    const { file, provenance } = checkBuild(dir, JSON.parse(sums)[arch] ?? {}, arch);
     const result = SANDBOX_ARCHES.includes(arch) ? readResult(resultFile) : null;
     writeFileSync(file, `${JSON.stringify(withSandbox(provenance, result, SANDBOX_VERSION), null, 2)}\n`);
   },
@@ -47,7 +50,7 @@ const commands = {
 
 const [command, ...args] = process.argv.slice(2);
 if (!commands[command] || !args[0]) {
-  process.stderr.write('Usage: provenance.js sums <dir> | sandbox <dir> <sums-json> [result] | verdict <dir>\n');
+  process.stderr.write('Usage: provenance.js sums <dir> <artifact> <arches-json> | sandbox <dir> <arch> <sums-json> [result] | verdict <dir>\n');
   process.exitCode = 2;
 } else {
   try {
