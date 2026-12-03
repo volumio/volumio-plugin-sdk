@@ -101,7 +101,9 @@ test('a plugin whose onStart waits on the network does not start with the networ
     ].join('\n'),
   );
   const result = await sandbox(pkg(t, undefined, index), { baseline });
-  assert.ok(rules(result).includes('G5.offline with the network cut it did not start within 30 s'), rules(result).join('\n'));
+  // On failure, say what the run saw: the faults and the hosts, to tell a cut that did not hold from a plugin that got through.
+  assert.ok(rules(result).includes('G5.offline with the network cut it did not start within 30 s'),
+    JSON.stringify({ findings: rules(result), faults: result.faults, hosts: result.observation?.hosts, runs: result.runs }));
 });
 
 test('a failing install.sh fails the install', { skip }, async (t) => {
