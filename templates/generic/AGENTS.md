@@ -42,6 +42,14 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> --seconds 30
 - Run a program with `execFile` or `spawn` and its arguments as a list. No `exec`, no `shell: true`, no `execSync` or `spawnSync`, under any name: `util.promisify(exec)` is still `exec`.
 - No `process.exit` and no process-wide error handlers (`uncaughtException`, `unhandledRejection`).
 - Never replace a Volumio method (`this.commandRouter.something = ...`).
+- Every method Volumio calls returns a kew promise: no `async` method, no native `Promise`.
+- `onVolumioStart` and `onStart` resolve within seconds; start long work afterwards. `onStop` releases everything: timers, sockets, child processes, Browse entries.
+- Never `require` Volumio's own code (`/volumio/app/...`). The one exception is `v-conf`, as `require('/volumio/node_modules/v-conf')`; do not ship a copy.
+- A long-running program runs as a systemd unit listed in `system.services`, never as a child process of the plugin.
+- No password piped into sudo (`echo volumio | sudo -S`).
+- Do not depend on the network being ready at start. A login retries when the network is back.
+- Download nothing at runtime without a pinned version and a checksum.
+- Never remove a file or package that ships in the Volumio image, and never change another plugin's files. A shipped file the plugin must change (`/boot/config.txt`, `/etc/asound.conf`) is listed in `system.writes` by its full path. `uninstall.sh` removes what install added and puts back what it changed.
 - No secrets in any file: no API keys, tokens or private keys. A key the service needs is typed by the user in the settings page.
 - `install.sh` and `uninstall.sh` run with `sh` (dash) as root: POSIX shell only, no `pipefail`. `install.sh` makes `set -eu` its first command, never `set +e`, and has no `|| true`. Install a system package only as `apt-get install -y <package>`, each package named in full and listed in `system.apt` in `volumio-plugin.json`; `uninstall.sh` may `apt-get remove -y` those. No upgrade, no other removal, no other package manager (npm, pip, dpkg, gem, cargo and the like). Save each download to a file and check it with `sha256sum -c` against a digest written in the script, or check its signature against a key the plugin ships; never pipe a download to a shell. Never write a sudoers rule.
 - Every production dependency has a licence and no high or critical `npm audit` advisory.
