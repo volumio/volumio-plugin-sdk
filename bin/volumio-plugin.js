@@ -11,6 +11,7 @@ import { gitleaksVersion } from '../src/g2/secrets.js';
 import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin } from '../src/package.js';
+import { comparedByPath, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
@@ -19,6 +20,7 @@ const USAGE = `Usage:
   volumio-plugin arch [plugin-dir]
   volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
+  volumio-plugin sandbox <zip> [--json]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -157,6 +159,23 @@ const commands = {
     const until = Promise.race([...(seconds ? [sleep(seconds * 1000)] : []), interrupted, stdoutClosed]);
     await followLog(host, (text) => process.stdout.write(text), until);
     return 0;
+  },
+  // G4: boots a Volumio release in Docker (scripts/sandbox-image.sh), installs and starts the package
+  // there, and compares what changed with the manifest.
+  async sandbox(args) {
+    const { values, positionals: [zip] } = parse(args, { json: { type: 'boolean' } });
+    if (!zip) return usage();
+    const arch = sandboxArchOf(zip);
+    process.stderr.write(`Recording what Volumio itself does on ${arch}, with the hello example\n`);
+    const baseline = await sandboxBaseline({ arch });
+    const byPath = comparedByPath(baseline);
+    if (byPath.length) process.stderr.write(`Compared by path only, the two baseline runs wrote them differently:\n  ${byPath.join('\n  ')}\n`);
+    process.stderr.write(`Installing and starting ${zip}\n`);
+    const result = await sandbox(zip, { arch, baseline });
+    // The author does not choose these: the archive of the day does.
+    const upgraded = result.upgraded?.length ? `  info    packages upgraded by the install: ${result.upgraded.join(', ')}\n` : '';
+    process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + upgraded);
+    return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },
   arch(args) {
     process.stdout.write(`${JSON.stringify(declaredArches(parse(args).positionals[0] ?? '.'))}\n`);

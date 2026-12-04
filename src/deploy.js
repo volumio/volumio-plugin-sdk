@@ -44,7 +44,13 @@ const ask = (socket, [emit, data], [event, accept, timeout]) => {
 };
 
 const listed = (list, { id, type }) => (list ?? []).find((p) => p.name === id && p.category === type);
-const installedPlugin = (socket, plugin) => ask(socket, ['getInstalledPlugins'], ['pushInstalledPlugins']).then((list) => listed(list, plugin));
+export const installedPlugin = (socket, plugin) => ask(socket, ['getInstalledPlugins'], ['pushInstalledPlugins']).then((list) => listed(list, plugin));
+/** Disables the plugin; resolves once the backend lists it as not running. */
+export const stopPlugin = (socket, plugin, timeout = TIMEOUTS.answer) =>
+  ask(socket, ['pluginManager', { action: 'disable', category: plugin.type, name: plugin.id }], ['pushInstalledPlugins', (l) => !listed(l, plugin)?.active, timeout]);
+/** Uninstalls the plugin; resolves once the backend no longer lists it, which it says only on success. */
+export const uninstallPlugin = (socket, plugin, timeout = TIMEOUTS.answer) =>
+  ask(socket, ['unInstallPlugin', { category: plugin.type, name: plugin.id }], ['pushInstalledPlugins', (l) => !listed(l, plugin), timeout]);
 const plain = (html = '') => html.replace(/<br\s*\/?>/g, '\n').trim();
 
 /** The address of this machine on the interface that reaches host. */

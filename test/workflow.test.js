@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { SANDBOX_ARCHES, SANDBOX_VERSION } from '../src/sandbox.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -22,4 +23,16 @@ test('the pin check sees quoted references and keys', () => {
 test('actions are pinned by commit and the build image by digest', () => {
   for (const file of ['.github/workflows/build.yml', '.github/workflows/ci.yml', '.github/workflows/publish.yml']) assert.deepEqual(unpinned(read(file)), [], file);
   assert.match(read('scripts/build.sh'), /node:20-bookworm@sha256:[0-9a-f]{64}/);
+});
+
+test('the sandbox image pins the Volumio release of each architecture and the tools image', () => {
+  const script = read('scripts/sandbox-image.sh');
+  assert.match(script, /debian:bookworm-slim@sha256:[0-9a-f]{64}/);
+  const version = script.match(/^VOLUMIO_VERSION=(\S+)$/m)?.[1];
+  assert.equal(version, SANDBOX_VERSION, 'the script builds the image sandbox.js runs');
+  for (const arch of SANDBOX_ARCHES) {
+    const block = script.match(new RegExp(`^  ${arch}\\)\\n([\\s\\S]*?);;`, 'm'))?.[1] ?? '';
+    assert.ok(block.match(/url=(\S+)/)?.[1].includes(`/${version}/`), `${arch}: URL matches VOLUMIO_VERSION`);
+    assert.match(block, /sha256=[0-9a-f]{64}/, `${arch}: sha256 pinned`);
+  }
 });
