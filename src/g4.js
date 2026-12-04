@@ -144,11 +144,12 @@ function pluginChanges(manifest, run, baseline) {
   const { links } = alternativesOf(run);
   // What the baseline changed the same way is Volumio's: same path and kind, and the same content
   // unless its own two runs disagreed on it. A file each boot writes anew, that Volumio's installs
-  // leave alone, keeps the content it had before this install.
+  // leave alone, keeps the content it had before this install; one the boot wrote after the
+  // snapshot has no content before, so it is not compared.
   const fromBaseline = baseline ? leaves(baseline.changes) : [];
   const untouched = baseline?.untouchedByInstall ?? [];
   const sameContent = (path) => (baseline.hashes?.[path] == null
-    ? !untouched.includes(path) || run.hashesBefore?.[path] === run.hashes?.[path]
+    ? !untouched.includes(path) || run.hashesBefore?.[path] == null || run.hashesBefore[path] === run.hashes?.[path]
     : baseline.hashes[path] === run.hashes?.[path]);
   const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) && sameContent(c.path);
   const notThePlugins = (c) => underAny(c.path, [...ALWAYS, ...BY_ENTRY]) || PRIVATE_TMP.test(c.path) || links.includes(c.path) || packageFiles.includes(c.path) ||

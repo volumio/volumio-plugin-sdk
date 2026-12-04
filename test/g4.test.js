@@ -105,6 +105,8 @@ test('a file each boot writes anew is the plugin\'s when it changes during the i
   assert.deepEqual(rules(g4(manifest, run('k2', 's2'), { baseline })), ['G4.write adds /etc/ssh/ssh_host_rsa_key']);
   assert.deepEqual(rules(g4(manifest, run('k1', 's2'), { baseline })), []);
   assert.deepEqual(rules(g4(manifest, run(undefined, 's1'), { baseline })), ['G4.write adds /etc/ssh/ssh_host_rsa_key']);
+  const lateBoot = { ...run('k2', 's2'), hashesBefore: { '/data/state.json': 's1' } };
+  assert.deepEqual(rules(g4(manifest, lateBoot, { baseline })), []);
 });
 
 test('account files are judged by their entries, not by the file', () => {
