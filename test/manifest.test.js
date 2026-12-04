@@ -12,7 +12,7 @@ const draft = () => ({
   icon: 'fa-music',
   bootPriority: 10,
   engines: { volumio: '>=4.0.0 <5.0.0', api: '1' },
-  arch: ['armhf', 'amd64', 'arm64'],
+  arch: ['armhf', 'amd64'],
   permissions: ['playback', 'browse-source', 'ui:toast'],
   network: ['api.radioparadise.com'],
   system: {
@@ -33,6 +33,10 @@ test('accepts the draft manifest from the proposal', () => {
 
 test('rejects an id with a hyphen', () => {
   assert.deepEqual(paths(validateManifest({ ...draft(), id: 'radio-paradise' })), ['/id']);
+});
+
+test('rejects arm64: no Volumio image runs a 64-bit ARM userland', () => {
+  assert.deepEqual(paths(validateManifest({ ...draft(), arch: ['armhf', 'arm64'] })), ['/arch/1']);
 });
 
 test('rejects an unknown permission', () => {

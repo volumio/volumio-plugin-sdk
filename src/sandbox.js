@@ -18,7 +18,7 @@ import { connect } from './socketio.js';
 
 export const SANDBOX_VERSION = '4.245';
 // armhf runs natively on 64-bit ARM Linux (GitHub's ubuntu-24.04-arm runners), amd64 on x86-64;
-// other hosts emulate them, slowly. ponytail: no arm64 sandbox; an arm64-only plugin is not judged.
+// other hosts emulate them, slowly.
 const PLATFORMS = { armhf: 'linux/arm/v7', amd64: 'linux/amd64' };
 export const SANDBOX_ARCHES = Object.keys(PLATFORMS);
 const ARCH = 'armhf';
