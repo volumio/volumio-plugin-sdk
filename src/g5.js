@@ -8,6 +8,7 @@ export const LIMITS = { start: 30, stop: 10 };
 /**
  * @typedef {{
  *   restarts: number,          times the backend restarted or died during the run
+ *   startSeconds?: number,     how long onStart took, recorded to set a start limit; not judged yet
  *   stopSeconds?: number,      how long the plugin took to stop; none when it did not stop
  *   leftovers: string[],       command lines still running after the stop that did not run before the start
  *   startedOffline?: boolean,  whether it started with the network cut; none when that was not tried

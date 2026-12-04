@@ -368,12 +368,12 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
         .then(() => undefined, (e) => e.message);
       if (installError) return { ...observation(name, before, since, box.trafficLines, hashPaths), installError, started: false, log: '' };
       const running = processesOf(name);
-      const { started, log } = await startWithLog(socket, plugin, { restart: Boolean((await installedPlugin(socket, plugin))?.active), timeouts });
+      const { started, seconds: startSeconds, log } = await startWithLog(socket, plugin, { restart: Boolean((await installedPlugin(socket, plugin))?.active), timeouts });
       if (started) await sleep(timeouts.settle);
       // G4's facts first: G5's faults must not show up in them.
       const observed = observation(name, before, since, box.trafficLines, hashPaths);
       const faults = started
-        ? await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts)
+        ? { ...await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts), startSeconds }
         : { restarts: restartsOf(name) - restartsAtStart, leftovers: [], started: false };
       const uninstalled = await uninstallRun(socket, name, image, platform, plugin, timeouts);
       return { ...observed, faults, started, log, uninstalled };
