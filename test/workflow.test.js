@@ -64,8 +64,8 @@ test('every job that runs armhf containers checks the host first, with images pi
   assert.match(script, /--platform linux\/arm\/v7/);
   assert.match(script, /--install arm/);
   const jobs = [
-    ['sandbox-image.yml', 'scripts/arm32.sh', 'scripts/sandbox-image.sh'],
-    ['build.yml', 'sdk/scripts/arm32.sh', 'volumio-plugin.js sandbox'],
+    ['sandbox-image.yml', 'scripts/arm32.sh', 'run: scripts/sandbox-image.sh'],
+    ['build.yml', 'sdk/scripts/arm32.sh', 'run: node sdk/bin/volumio-plugin.js sandbox'],
   ];
   for (const [file, check, first] of jobs) {
     const workflow = read(`.github/workflows/${file}`);
