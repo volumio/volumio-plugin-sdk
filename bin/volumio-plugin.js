@@ -180,7 +180,7 @@ const commands = {
     process.stderr.write(`Recording what Volumio itself does on ${arch}, with the hello example\n`);
     const baseline = await sandboxBaseline({ arch });
     const byPath = comparedByPath(baseline);
-    if (byPath.length) process.stderr.write(`Compared by path only, the two baseline runs wrote them differently:\n  ${byPath.join('\n  ')}\n`);
+    if (byPath.length) process.stderr.write(`Compared by path only, Volumio writes them differently on each install:\n  ${byPath.join('\n  ')}\n`);
     process.stderr.write(`Installing and starting ${zip}\n`);
     const result = await sandbox(zip, { arch, baseline });
     // The author does not choose these: the archive of the day does.

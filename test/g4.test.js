@@ -92,6 +92,21 @@ test('what the sandbox does without the plugin is not the plugin, when the conte
   assert.deepEqual(rules(g4(manifest, run, { baseline })), ['G4.write adds /etc/asound.conf', 'G4.write adds /var/lib/hello']);
 });
 
+test('a file each boot writes anew is the plugin\'s when it changes during the install, unless Volumio\'s installs change it too', () => {
+  const baseline = {
+    ...empty, changes: parseDiff('C /etc\nC /etc/ssh\nA /etc/ssh/ssh_host_rsa_key\nC /data\nA /data/state.json'),
+    hashes: { '/etc/ssh/ssh_host_rsa_key': null, '/data/state.json': null }, untouchedByInstall: ['/etc/ssh/ssh_host_rsa_key'],
+  };
+  const run = (key, state) => ({
+    ...empty, changes: baseline.changes,
+    hashesBefore: { '/etc/ssh/ssh_host_rsa_key': 'k1', '/data/state.json': 's1' },
+    hashes: { '/etc/ssh/ssh_host_rsa_key': key, '/data/state.json': state },
+  });
+  assert.deepEqual(rules(g4(manifest, run('k2', 's2'), { baseline })), ['G4.write adds /etc/ssh/ssh_host_rsa_key']);
+  assert.deepEqual(rules(g4(manifest, run('k1', 's2'), { baseline })), []);
+  assert.deepEqual(rules(g4(manifest, run(undefined, 's1'), { baseline })), ['G4.write adds /etc/ssh/ssh_host_rsa_key']);
+});
+
 test('account files are judged by their entries, not by the file', () => {
   const changes = parseDiff('C /etc\nC /etc/passwd\nC /etc/passwd-\nC /etc/shadow\nC /etc/group\nA /etc/.pwd.lock');
   const accounts = [

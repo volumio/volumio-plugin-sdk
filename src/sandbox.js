@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { load } from './check.js';
 import { install, installedPlugin, pluginLog, startWithLog, stopPlugin, uninstallPlugin } from './deploy.js';
-import { ACCOUNT_FILES, DPKG_HOOK, PLUGINS_JSON, accountChanges, canonical, g4, g4Uninstall, leaves, parseDiff, pluginsJsonChanges } from './g4.js';
+import { ACCOUNT_FILES, DPKG_HOOK, PLUGINS_JSON, accountChanges, canonical, g4, g4Uninstall, ignoredByG4, leaves, parseDiff, pluginsJsonChanges } from './g4.js';
 import { g5 } from './g5.js';
 import { packagePlugin } from './package.js';
 import { connect } from './socketio.js';
@@ -239,11 +239,15 @@ async function boot(image, platform, name, timeouts) {
   }
 }
 
-/** What G4 compares against: the sandbox before the install. */
-function snapshot(name, writes) {
+/**
+ * What G4 compares against: the sandbox before the install. hashPaths: the files to hash; by default
+ * the files the boot wrote.
+ */
+function snapshot(name, writes, hashPaths) {
   sh(name, `mkdir -p ${DPKG_LISTS} && cp /var/lib/dpkg/info/*.list ${DPKG_LISTS}/`);
   sh(name, `mkdir -p ${dirname(DPKG_HOOK)} && printf '%s\\n' "$@" > ${DPKG_HOOK}`, DPKG_HOOK_LINES);
   return {
+    hashes: hashesOf(name, hashPaths ?? leaves(parseDiff(docker('diff', name))).filter((c) => c.kind !== 'D').map((c) => c.path)),
     packages: packagesOf(name),
     units: unitFilesOf(name),
     accounts: Object.fromEntries(ACCOUNT_FILES.map((f) => [f, cat(name, f)])),
@@ -296,6 +300,7 @@ function observation(name, before, since, trafficLines, hashPaths) {
       imageFolders: before.imageFolders,
       shippedUnits: [...before.units],
       hashes: hashesOf(name, hashPaths ?? leaves(changes).filter((c) => c.kind !== 'D').map((c) => c.path)),
+      hashesBefore: before.hashes,
       accounts: ACCOUNT_FILES.map((f) => accountChanges(f, before.accounts[f], cat(name, f))).filter((a) => a.added.length + a.changed.length + a.removed.length),
       alternatives, alternativeLinks,
       pluginsJson: pluginsJsonChanges(json(before.pluginsJson), json(cat(name, PLUGINS_JSON))),
@@ -349,12 +354,12 @@ async function uninstallRun(socket, name, image, platform, plugin, timeouts) {
  * @param {string} zip
  * @param {{ id: string, type: string }} plugin
  */
-async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts, hashPaths, writes = [] }) {
+async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts, hashPaths, hashBefore, writes = [] }) {
   const name = `volumio-sandbox-${process.pid}-${Date.now()}`;
   const platform = PLATFORMS[arch];
   const box = await boot(image, platform, name, timeouts);
   try {
-    const before = snapshot(name, writes);
+    const before = snapshot(name, writes, hashBefore);
     const since = box.trafficLines().length;
     const restartsAtStart = restartsOf(name);
     // Where the web UI's upload leaves a zip. Written from inside: /tmp is a tmpfs that docker cp does not see.
@@ -412,10 +417,16 @@ export const confirmed = (first, second) => {
 
 /** @typedef {import('./g4.js').Observation & { faults?: import('./g5.js').Faults }} Baseline */
 
-/** Two baseline runs as one: what either did, and a file's hash only where both wrote the same. @returns {Baseline} */
+/**
+ * Two baseline runs as one: what either did, and a file's hash only where both wrote the same. A
+ * file the two wrote differently, that neither install changed, is one each boot writes anew: a
+ * plugin's run compares it before and after its own install. @returns {Baseline}
+ */
 export function mergeBaselines(a, b) {
   const union = (x = [], y = []) => [...new Set([...x, ...y])];
   const paths = union(Object.keys(a.hashes ?? {}), Object.keys(b.hashes ?? {}));
+  const hashes = Object.fromEntries(paths.map((p) => [p, a.hashes?.[p] !== undefined && a.hashes[p] === b.hashes?.[p] ? a.hashes[p] : null]));
+  const untouched = (run) => Object.keys(run.hashesBefore ?? {}).filter((p) => run.hashesBefore[p] === run.hashes?.[p]);
   return {
     ...a,
     changes: [...a.changes, ...b.changes.filter((c) => !a.changes.some((o) => o.kind === c.kind && o.path === c.path))],
@@ -423,13 +434,19 @@ export function mergeBaselines(a, b) {
     removed: union(a.removed, b.removed),
     pluginsJson: union(a.pluginsJson, b.pluginsJson),
     hosts: union(a.hosts, b.hosts),
-    hashes: Object.fromEntries(paths.map((p) => [p, a.hashes?.[p] !== undefined && a.hashes[p] === b.hashes?.[p] ? a.hashes[p] : null])),
+    hashes,
+    hashesBefore: undefined,
+    untouchedByInstall: untouched(a).filter((p) => hashes[p] === null && untouched(b).includes(p)).sort(),
     faults: a.faults && b.faults && { ...a.faults, restarts: Math.max(a.faults.restarts, b.faults.restarts), leftovers: union(a.faults.leftovers, b.faults.leftovers) },
   };
 }
 
-/** The files the baseline compares by path only: its two runs wrote them differently, or one did not write them. A plugin's change to one goes unseen. */
-export const comparedByPath = (baseline) => Object.keys(baseline.hashes ?? {}).filter((p) => baseline.hashes[p] === null).sort();
+/**
+ * The files the baseline compares by path only: its two runs wrote them differently, or one did not
+ * write them, and an install writes them. A plugin's change to one goes unseen. Less what G4 ignores anyway.
+ */
+export const comparedByPath = (baseline) => Object.keys(baseline.hashes ?? {})
+  .filter((p) => baseline.hashes[p] === null && !(baseline.untouchedByInstall ?? []).includes(p) && !ignoredByG4(p)).sort();
 
 /** Every G4 and G5 finding of one run. */
 function findingsOf(manifest, { observation: observed, faults, installError, started, log, uninstalled }, baseline, timeouts) {
@@ -475,7 +492,9 @@ export async function sandbox(zip, { arch = sandboxArchOf(zip), image, baseline,
   }
   const { manifest, source } = loaded;
   const plugin = { id: manifest.id, type: manifest.type };
-  const options = { arch, image, timeouts, hashPaths: Object.keys(baseline?.hashes ?? {}), writes: manifest.system?.writes ?? [] };
+  const options = {
+    arch, image, timeouts, hashPaths: Object.keys(baseline?.hashes ?? {}), hashBefore: baseline?.untouchedByInstall ?? [], writes: manifest.system?.writes ?? [],
+  };
   const first = await observe(zip, plugin, options);
   let findings = findingsOf(manifest, first, baseline, timeouts);
   let runs = 1;

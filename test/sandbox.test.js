@@ -118,6 +118,15 @@ test('undeclared writes, units and hosts are reported', { skip }, async (t) => {
   ]);
 });
 
+test('a change to a file each boot writes anew is reported', { skip }, async (t) => {
+  // A host key or a config Volumio writes at boot: the baseline has no reference content for it.
+  const untouched = baseline.untouchedByInstall ?? [];
+  const path = untouched.find((p) => p.endsWith('.pub')) ?? untouched[0];
+  assert.ok(path, 'the baseline lists no file each boot writes anew that its installs leave alone');
+  const result = await sandbox(pkg(t, `echo changed >> ${path}`), { baseline });
+  assert.ok(rules(result).includes(`G4.write ${path}`), JSON.stringify(rules(result)));
+});
+
 test('a plugin whose onStart waits on the network does not start with the network gone', { skip }, async (t) => {
   const index = readFileSync(new URL('index.js', `${HELLO}/`), 'utf8').replace(
     "  this.logger.info('Hello from hello_volumio');\n  return libQ.resolve();",
@@ -176,9 +185,20 @@ test('two baseline runs merge into one, with a hash only where both wrote the sa
   assert.deepEqual(merged.faults, { restarts: 1, leftovers: ['p'] });
 });
 
-test('the files the baseline compares by path only are listed, sorted', async () => {
+test('a file the two baseline runs wrote differently, that neither install changed, is compared before and after the install', async () => {
+  const { mergeBaselines } = await import('../src/sandbox.js');
+  const run = (hashesBefore, hashes) => ({ changes: [], packages: [], packageFiles: [], hosts: [], hashesBefore, hashes });
+  const a = run({ '/key': 'k1', '/conf': 'c1', '/same': 's' }, { '/key': 'k1', '/conf': 'c1', '/same': 's', '/new': 'n1' });
+  const b = run({ '/key': 'k2', '/conf': 'c2', '/same': 's' }, { '/key': 'k2', '/conf': 'c3', '/same': 's', '/new': 'n2' });
+  const merged = mergeBaselines(a, b);
+  assert.deepEqual(merged.untouchedByInstall, ['/key']);
+  assert.equal(merged.hashesBefore, undefined);
+});
+
+test('the files the baseline compares by path only are listed, sorted, less those G4 ignores', async () => {
   const { comparedByPath } = await import('../src/sandbox.js');
-  assert.deepEqual(comparedByPath({ hashes: { '/z': null, '/a': '1', '/b': null } }), ['/b', '/z']);
+  const hashes = { '/z': null, '/a': '1', '/b': null, '/key': null, '/data/volumiokiosk/Default/Cookies': null, '/data/telemetry/spool': null };
+  assert.deepEqual(comparedByPath({ hashes, untouchedByInstall: ['/key'] }), ['/b', '/z']);
   assert.deepEqual(comparedByPath({}), []);
 });
 
