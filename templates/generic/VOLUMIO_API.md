@@ -55,7 +55,7 @@ At boot Volumio waits at most 30 seconds for all plugins' `onVolumioStart`, then
 
 ## Calling Volumio
 
-Through `this.commandRouter`. Only these are covered by this contract:
+Through `this.commandRouter`. The calls a plugin needs most often:
 
 | Call | Does |
 | --- | --- |
