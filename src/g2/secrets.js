@@ -18,7 +18,7 @@ const PATTERNS = [
 // ponytail: larger files are skipped, not streamed; stream them if a plugin ever ships one.
 const MAX_BYTES = 10 * 1024 * 1024;
 const FIX = 'Remove it and revoke it: it is already public. Read secrets from the plugin settings or the device at runtime';
-// The gitleaks of the build container (scripts/install-tools.sh): the baseline is recorded with it.
+// The gitleaks of the build container (scripts/install-tools.sh).
 export const GITLEAKS_VERSION = '8.30.1';
 const GITLEAKS_CONFIG = fileURLToPath(new URL('./gitleaks.toml', import.meta.url));
 
@@ -55,7 +55,7 @@ const gitleaksFindings = (dir) => {
       '--report-format', 'json', '--report-path', report], { cwd: work, encoding: 'utf8' });
     if (run.error?.code === 'ENOENT') return [];
     if (run.error || run.status !== 0) throw new Error(`gitleaks failed: ${run.error?.message ?? run.stderr}`);
-    // gitleaks scans files in parallel: sorted, so the baseline is the same on every run.
+    // gitleaks scans files in parallel: sorted, so the findings are the same on every run.
     // A rule that guesses from how random a string looks can be wrong: src/severity.js makes it a warning.
     const guess = (rule) => severityFor(rule) === 'warning';
     return JSON.parse(readFileSync(report, 'utf8')).map((leak) => ({
