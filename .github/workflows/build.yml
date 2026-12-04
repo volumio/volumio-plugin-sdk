@@ -2,7 +2,7 @@
 # the built package (G1-G3 in the build, G4/G5 in the sandbox), and uploads zip + sha256 + provenance.
 # The sandbox job runs the plugin as root on its runner: it holds no token, and the gates job checks
 # the build's files against the sha256 the build job recorded before trusting anything.
-# A job that uploads to the store gets id-token, after gates; build and sandbox never do.
+# A job that uploads to the store gets id-token, after gates; build and the sandbox jobs never do.
 name: Build Volumio plugin
 
 on:
@@ -124,6 +124,10 @@ jobs:
           echo "sums=$sums" >> "$GITHUB_OUTPUT"
 
   # G4 and G5: the package in a Volumio release booted in a container (README, "G4 and G5: sandbox").
+  # The sandbox does not boot under QEMU, and some hosts behind the armhf label cannot run 32-bit ARM
+  # natively. A job cannot change host, so an armhf attempt on such a host runs nothing, uploads
+  # nothing and reports retry_armhf: the next job is a new job and gets a new host. Three attempts;
+  # the last one fails. Only one attempt uploads the sandbox result.
   sandbox:
     needs: [plan, sums]
     if: needs.plan.outputs.sandbox != '[]'
@@ -134,6 +138,9 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(needs.plan.outputs.sandbox) }}
+    outputs:
+      retry_armhf: ${{ steps.attempt.outputs.retry }}
+      cpu_armhf: ${{ steps.attempt.outputs.cpu }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -151,21 +158,83 @@ jobs:
         with:
           name: ${{ inputs.artifact }}-${{ matrix.arch }}-build
           path: dist-plugin
-      # Some hosts behind the armhf label cannot run 32-bit ARM code: this registers QEMU there.
-      - if: matrix.arch == 'armhf'
-        run: sdk/scripts/arm32.sh
-      # Exit 1 means gate errors or a sandbox that could not run: the gates job tells them apart.
-      - run: node sdk/bin/volumio-plugin.js sandbox dist-plugin/*.zip --json > sandbox.json || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: attempt
+        uses: ./sdk/.github/actions/sandbox-attempt
         with:
-          name: ${{ inputs.artifact }}-${{ matrix.arch }}-sandbox
-          path: sandbox.json
-          if-no-files-found: error
+          artifact: ${{ inputs.artifact }}
+          arch: ${{ matrix.arch }}
+          attempts: 3
+
+  sandbox-armhf-retry-1:
+    needs: [plan, sums, sandbox]
+    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox.outputs.retry_armhf == 'true' }}
+    permissions: {}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      retry_armhf: ${{ steps.attempt.outputs.retry }}
+      cpu_armhf: ${{ steps.attempt.outputs.cpu }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}-armhf-build
+          path: dist-plugin
+      - id: attempt
+        uses: ./sdk/.github/actions/sandbox-attempt
+        with:
+          artifact: ${{ inputs.artifact }}
+          arch: armhf
+          attempts: 3
+          cpus-seen: ${{ needs.sandbox.outputs.cpu_armhf }}
+
+  sandbox-armhf-retry-2:
+    needs: [plan, sums, sandbox, sandbox-armhf-retry-1]
+    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox-armhf-retry-1.outputs.retry_armhf == 'true' }}
+    permissions: {}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}-armhf-build
+          path: dist-plugin
+      - uses: ./sdk/.github/actions/sandbox-attempt
+        with:
+          artifact: ${{ inputs.artifact }}
+          arch: armhf
+          final: true
+          attempts: 3
+          cpus-seen: ${{ needs.sandbox.outputs.cpu_armhf }}, ${{ needs.sandbox-armhf-retry-1.outputs.cpu_armhf }}
 
   # A clean runner: checks the build's files, adds G4/G5 to the provenance, uploads the result.
   gates:
-    needs: [plan, sums, sandbox]
-    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox.result != 'failure' }}
+    needs: [plan, sums, sandbox, sandbox-armhf-retry-1, sandbox-armhf-retry-2]
+    # A skipped sandbox job is fine; a failed one is not. A missing sandbox.json fails the download below.
+    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox.result != 'failure' && needs.sandbox-armhf-retry-1.result != 'failure' && needs.sandbox-armhf-retry-2.result != 'failure' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

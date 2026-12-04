@@ -3,6 +3,8 @@
 # runner and run them natively, but some hosts behind that label cannot execute 32-bit ARM code: the
 # first binary fails with "exec format error". Then this registers QEMU for arm and checks again.
 # Usage: scripts/arm32.sh        SANDBOX_FORCE_QEMU=1 registers QEMU even on a host that runs it natively.
+#        scripts/arm32.sh --check  only reports: writes native=true|false and cpu=<model> to $GITHUB_OUTPUT,
+#                                  never registers QEMU, and exits 0. For jobs that cannot use QEMU.
 # Prints the mode, native or qemu, and the CPU model to the step summary; exits 1 if armv7 cannot run.
 set -euo pipefail
 
@@ -14,6 +16,18 @@ runs_arm32() { docker run --rm --platform linux/arm/v7 "$CHECK_IMAGE" true > /de
 
 cpu=$( (grep -m1 -E 'model name|Model|Hardware' /proc/cpuinfo || lscpu | grep -m1 'Model name') 2> /dev/null | sed 's/^[^:]*:[[:space:]]*//' || true)
 cpu=${cpu:-unknown}
+
+if [ "${1:-}" = --check ]; then
+  if runs_arm32; then native=true; else native=false; fi
+  echo "linux/arm/v7 runs natively on this host: $native (CPU: $cpu)"
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    printf 'native=%s\ncpu=%s\n' "$native" "$cpu" >> "$GITHUB_OUTPUT"
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '### 32-bit ARM\n\nNative: **%s**. CPU: %s\n' "$native" "$cpu" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+fi
 
 if [ "${SANDBOX_FORCE_QEMU:-}" = 1 ]; then
   mode=qemu

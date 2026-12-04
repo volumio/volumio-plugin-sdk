@@ -9,7 +9,7 @@ test('the reusable workflow builds with the SDK of its own commit, which no call
   const workflow = read('.github/workflows/build.yml');
   assert.doesNotMatch(workflow, /sdk-ref/);
   const refs = [...workflow.matchAll(/repository: volumio\/volumio-plugin-sdk\n(?:\s+#.*\n)*\s+ref: (.+)/g)].map((m) => m[1]);
-  assert.equal(refs.length, 5);
+  assert.equal(refs.length, 7);
   assert.ok(refs.every((ref) => ref.startsWith('${{ job.workflow_sha ||')), refs.join(', '));
 });
 
@@ -65,7 +65,6 @@ test('every job that runs armhf containers checks the host first, with images pi
   assert.match(script, /--install arm/);
   const jobs = [
     ['sandbox-image.yml', 'scripts/arm32.sh', 'run: scripts/sandbox-image.sh'],
-    ['build.yml', 'sdk/scripts/arm32.sh', 'run: node sdk/bin/volumio-plugin.js sandbox'],
   ];
   for (const [file, check, first] of jobs) {
     const workflow = read(`.github/workflows/${file}`);
@@ -73,4 +72,57 @@ test('every job that runs armhf containers checks the host first, with images pi
     assert.ok(at > 0, `${file} calls ${check} on armhf`);
     assert.ok(at < workflow.indexOf(first), `${file} checks the host before ${first}`);
   }
+});
+
+// The text of one top-level job of build.yml.
+const job = (name) => read('.github/workflows/build.yml').match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  \\S|(?![\\s\\S]))`, 'm'))?.[1];
+
+test('the armhf sandbox attempts check the host before the sandbox runs', () => {
+  const action = read('.github/actions/sandbox-attempt/action.yml');
+  const check = action.indexOf('run: sdk/scripts/arm32.sh --check');
+  assert.ok(check > 0, 'the action runs the check');
+  assert.ok(check < action.indexOf('run: node sdk/bin/volumio-plugin.js sandbox'), 'the check comes before the sandbox');
+  assert.match(read('scripts/arm32.sh'), /--check/);
+  assert.doesNotMatch(action.slice(0, action.indexOf('run: node sdk/bin/volumio-plugin.js sandbox')), /--install/, 'the check never registers QEMU');
+});
+
+test('armhf has a chain of two retry attempts after the sandbox job, and amd64 has none', () => {
+  const retry1 = job('sandbox-armhf-retry-1');
+  const retry2 = job('sandbox-armhf-retry-2');
+  assert.ok(retry1 && retry2, 'both retry jobs exist');
+  assert.equal(job('sandbox-armhf-retry-3'), undefined, 'three attempts in all');
+  assert.match(retry1, /needs\.sandbox\.outputs\.retry_armhf == 'true'/);
+  assert.match(retry2, /needs\.sandbox-armhf-retry-1\.outputs\.retry_armhf == 'true'/);
+  for (const attempt of [retry1, retry2]) {
+    assert.match(attempt, /runs-on: ubuntu-24\.04-arm\n/, 'on the ARM runner');
+    assert.doesNotMatch(attempt, /amd64|matrix/, 'armhf only');
+    assert.match(attempt, /arch: armhf/);
+  }
+  assert.match(retry2, /final: true/, 'the last attempt fails on a host without 32-bit ARM');
+  assert.doesNotMatch(retry1, /final: true/);
+  assert.match(job('sandbox'), /retry_armhf: \$\{\{ steps\.attempt\.outputs\.retry \}\}/);
+});
+
+test('every sandbox attempt has no permissions, so no token and no id-token', () => {
+  for (const name of ['sandbox', 'sandbox-armhf-retry-1', 'sandbox-armhf-retry-2']) assert.match(job(name), /^    permissions: \{\}$/m, name);
+});
+
+test('only the last attempt fails on a host without 32-bit ARM, and the artifact is uploaded once per attempt that runs', () => {
+  const action = read('.github/actions/sandbox-attempt/action.yml');
+  assert.match(action, /inputs\.final == 'true' && steps\.check\.outputs\.native == 'false'/);
+  assert.equal([...action.matchAll(/uses: actions\/upload-artifact@/g)].length, 1);
+  assert.match(action, /if: steps\.check\.outputs\.native != 'false'\n\s+uses: actions\/upload-artifact/, 'a host that cannot run it uploads nothing');
+  assert.match(read('scripts/no-arm32-host.sh'), /no 32-bit ARM host after \$attempts attempts/);
+});
+
+test('gates waits for every sandbox attempt and fails when one failed', () => {
+  const gates = job('gates');
+  assert.match(gates, /needs: \[plan, sums, sandbox, sandbox-armhf-retry-1, sandbox-armhf-retry-2\]/);
+  for (const name of ['sandbox', 'sandbox-armhf-retry-1', 'sandbox-armhf-retry-2']) assert.ok(gates.includes(`needs.${name}.result != 'failure'`), name);
+  assert.ok(gates.includes('-sandbox\n'), 'the armhf sandbox artifact is still downloaded, so a missing one fails the job');
+});
+
+test('no job of build.yml holds id-token, and the sandbox attempts hold no token at all', () => {
+  assert.doesNotMatch(read('.github/workflows/build.yml'), /^\s+id-token:/m);
+  assert.doesNotMatch(read('.github/workflows/build.yml'), /secrets\./);
 });

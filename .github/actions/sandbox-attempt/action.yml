@@ -1,0 +1,54 @@
+# One try of the sandbox job (G4/G5). The calling job has checked out the SDK at ./sdk, installed
+# its packages and downloaded the build to ./dist-plugin. On armhf it first checks that the host runs
+# 32-bit ARM natively: the sandbox does not boot under QEMU. A host that does not is reported
+# through the "retry" output, nothing runs and nothing is uploaded, so the next attempt can run on
+# another host. The last attempt fails instead.
+name: Sandbox attempt
+description: Runs the sandbox on the built package and uploads sandbox.json, or reports a host that cannot run it
+inputs:
+  artifact:
+    description: Name prefix of the artifacts
+    required: true
+  arch:
+    description: Architecture of the package
+    required: true
+  final:
+    description: "true on the last attempt: a host that cannot run 32-bit ARM fails the job"
+    default: 'false'
+  attempts:
+    description: Number of attempts the job chain makes, for the failure message
+    default: '1'
+  cpus-seen:
+    description: CPUs of the earlier attempts, comma separated
+    default: ''
+outputs:
+  retry:
+    description: "true when the host cannot run 32-bit ARM natively and nothing ran"
+    value: ${{ steps.check.outputs.native == 'false' && 'true' || '' }}
+  cpu:
+    description: CPU model of the host (armhf only)
+    value: ${{ steps.check.outputs.cpu }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      if: inputs.arch == 'armhf'
+      shell: bash
+      run: sdk/scripts/arm32.sh --check
+    - if: inputs.final == 'true' && steps.check.outputs.native == 'false'
+      shell: bash
+      env:
+        ATTEMPTS: ${{ inputs.attempts }}
+        CPUS_SEEN: ${{ inputs.cpus-seen }}
+        CPU: ${{ steps.check.outputs.cpu }}
+      run: sdk/scripts/no-arm32-host.sh "$ATTEMPTS" "$CPUS_SEEN" "$CPU"
+    # Exit 1 means gate errors or a sandbox that could not run: the gates job tells them apart.
+    - if: steps.check.outputs.native != 'false'
+      shell: bash
+      run: node sdk/bin/volumio-plugin.js sandbox dist-plugin/*.zip --json > sandbox.json || true
+    - if: steps.check.outputs.native != 'false'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact }}-${{ inputs.arch }}-sandbox
+        path: sandbox.json
+        if-no-files-found: error
