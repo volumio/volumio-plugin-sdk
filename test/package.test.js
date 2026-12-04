@@ -128,7 +128,7 @@ test('packages a plugin: zip at root, no tests or git, sha256 and provenance nex
 test('the provenance lists every binary that ships outside node_modules, with its sha256 and ELF architecture', () => {
   const wasm = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
   const src = plugin({
-    'bin/decoder': elf(40),
+    'bin/decoder': elf(62),
     'lib/filter.wasm': wasm,
     'lib/node_modules/x/x.node': elf(62),
     'assets/notes.txt': 'plain text',
@@ -136,9 +136,24 @@ test('the provenance lists every binary that ships outside node_modules, with it
   const { provenance } = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
   const digest = (b) => createHash('sha256').update(b).digest('hex');
   assert.deepEqual(provenance.binaries, [
-    { file: 'bin/decoder', sha256: digest(elf(40)), arch: 'armhf' },
+    { file: 'bin/decoder', sha256: digest(elf(62)), arch: 'amd64' },
     { file: 'lib/filter.wasm', sha256: digest(wasm) },
   ]);
+});
+
+test('a zip leaves out the plugin\'s ELF files built for another architecture, and the provenance names them', () => {
+  const src = plugin({
+    'bin/armhf/tool': elf(40),
+    'bin/amd64/tool': elf(62),
+    'bin/arm64/tool': elf(183),
+    'lib/i386.so': elf(3),
+    'lib/node_modules/x/x.node': elf(40),
+  });
+  const result = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
+  const list = spawnSync('unzip', ['-Z1', result.zip], { encoding: 'utf8' }).stdout.trim().split('\n');
+  assert.deepEqual(list.filter((f) => f.startsWith('bin/') || f.startsWith('lib/')), ['bin/amd64/tool', 'lib/i386.so', 'lib/node_modules/x/x.node']);
+  assert.deepEqual(result.provenance.dropped, [{ file: 'bin/arm64/tool', arch: 'arm64' }, { file: 'bin/armhf/tool', arch: 'armhf' }]);
+  assert.ok(existsSync(join(src, 'bin/armhf/tool')), 'the source folder is left as it is');
 });
 
 test('without an architecture, the build targets this machine when the plugin declares it, else the first it declares', () => {
