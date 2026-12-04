@@ -56,3 +56,21 @@ test('no step hides a failing command inside echo', () => {
     assert.doesNotMatch(read(`.github/workflows/${file}`), /echo "[^"\n]*\$\(/, file);
   }
 });
+
+test('every job that runs armhf containers checks the host first, with images pinned by digest', () => {
+  const script = read('scripts/arm32.sh');
+  assert.match(script, /^CHECK_IMAGE=\S+@sha256:[0-9a-f]{64}$/m);
+  assert.match(script, /^BINFMT_IMAGE=tonistiigi\/binfmt:\S+@sha256:[0-9a-f]{64}$/m);
+  assert.match(script, /--platform linux\/arm\/v7/);
+  assert.match(script, /--install arm/);
+  const jobs = [
+    ['sandbox-image.yml', 'scripts/arm32.sh', 'run: scripts/sandbox-image.sh'],
+    ['build.yml', 'sdk/scripts/arm32.sh', 'run: node sdk/bin/volumio-plugin.js sandbox'],
+  ];
+  for (const [file, check, first] of jobs) {
+    const workflow = read(`.github/workflows/${file}`);
+    const at = workflow.indexOf(`- if: matrix.arch == 'armhf'\n        run: ${check}`);
+    assert.ok(at > 0, `${file} calls ${check} on armhf`);
+    assert.ok(at < workflow.indexOf(first), `${file} checks the host before ${first}`);
+  }
+});
