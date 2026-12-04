@@ -2,12 +2,13 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
-import { toV1 } from './fromV1.js';
+import { toPackageJson } from './packageJson.js';
 import { NOT_SHIPPED } from './ships.js';
+import { severityFor } from './severity.js';
 
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
@@ -90,7 +91,7 @@ export function nativeFindings(dir, arch) {
     .filter(({ file, found }) => found !== arch && (loadedFirst(file) || !covered.has(owner(file))))
     .map(({ file, found }) => ({
       rule: 'G3.native-arch',
-      severity: 'error',
+      severity: severityFor('G3.native-arch'),
       file,
       message: `native module built for ${found ?? 'an unknown architecture'}, not ${arch}`,
       fix: 'Build inside the target architecture container, as the Volumio workflow does',
@@ -124,7 +125,7 @@ const installDependencies = (stage, pkg) => {
 // Read from the source: npm install writes a lockfile into the stage.
 const lockfileFindings = (src, pkg, source) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
   rule: 'G3.lockfile',
-  severity: source === 'v1' ? 'warning' : 'error',
+  severity: severityFor('G3.lockfile', source),
   file: 'package-lock.json',
   message: 'no package-lock.json: the dependencies are not reproducible',
   fix: 'Commit package-lock.json',
@@ -173,14 +174,15 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
   const host = archOf(process.arch);
   const declared = source.manifest?.arch ?? [];
   const target = arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
-  // Volumio reads package.json: a v2 plugin's is generated from volumio-plugin.json as the build left it.
+  // Volumio reads package.json: with volumio-plugin.json, it is generated from volumio-plugin.json as the build left it.
   // Removed first: a link left by the build would carry the write outside the stage.
   const built = load(stage);
-  if (built.source === 'v2') {
+  if (built.source === 'manifest') {
     rmSync(pkgFile, { force: true });
-    writeFileSync(pkgFile, `${JSON.stringify(toV1(built.manifest, built.pkg), null, 2)}\n`);
+    writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
-  const gates = check(stage, { built: true, functions, baseline });
+  // The baselines belong to the source folder, not to the temporary stage.
+  const gates = check(stage, { built: true, functions, baseline, folder: basename(resolve(src)) });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];

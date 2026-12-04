@@ -27,7 +27,7 @@ The developer edits only `volumio-plugin.json`: `package` writes `name`, `versio
 npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built] [--json]
 ```
 
-`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, `check` says it did not run here (`package` says so on stderr). `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read through the v1 shim (`package.json` → `volumio_info`): the v2-only fields (`function`, `permissions`) show as `todo`, not as errors.
+`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, or is not the version the build pins, `check` says so (`package` on stderr; `--json` in `toolGaps`). `check` also names the rules only `package` runs, on the built package (`notRun` in `--json`): `G2.audit`, `G2.licence`, `G3.lockfile`, `G3.native-arch`, and `G1.main` and `G1.file.i18n` without `--built`. `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read from `package.json` (`volumio_info`): the fields only the manifest has (`function`, `permissions`) show as `todo`, not as errors.
 
 | Rule | Checks |
 | --- | --- |
@@ -35,8 +35,8 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
-| `G1.package-json` | A v2 source's `package.json` sets no `name`, `version` or `volumio_info`: `package` generates them from the manifest |
-| `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder; a warning for v1 plugins, which state the licence in `package.json` |
+| `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
+| `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder; a warning for a plugin without `volumio-plugin.json`, which states the licence in `package.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
 
@@ -59,23 +59,27 @@ A plugin already on the device is updated, keeping its settings. Then the device
 
 ## G2: static checks
 
-`check` also runs G2 on every JavaScript file the package ships (`node_modules` excluded: `G2.audit` and `G2.licence` read the dependencies) and on `install.sh` and `uninstall.sh`.
+`check` also runs G2 on every JavaScript file the package ships (`node_modules` excluded: `G2.audit` and `G2.licence` read the dependencies) and on every shell script it ships (by a `.sh` or `.bash` name, or an `sh`, `bash`, `dash`, `zsh` or `ksh` shebang). `install.sh` and `uninstall.sh`, which Volumio runs with `sh`, get every shell rule and ShellCheck; any other script gets the rules on what it can do to the device: `G2.shell.package-manager`, `G2.shell.sudoers`, `G2.shell.download` and `G2.shell.sudo-stdin`. G2 reads one list of files for all its checks (`src/ships.js`).
 
 | Rule | Checks |
 | --- | --- |
 | `G2.js.sync-exec` | No `execSync`, `execFileSync`, `spawnSync`: taking one from `child_process` is the finding, whatever name it then goes by (`util.promisify`, an alias, a property) |
 | `G2.js.shell` | No `exec`, taken the same way, and no `shell: true`: commands only as an argument list |
-| `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in executables (shebang) |
+| `G2.js.dynamic-import` | No `import()` of `child_process`: the gate could not see which function runs. The module is followed through `require` (a string or a template literal with nothing in it), copies of its name, and the property of an object it is kept on (`this.cp`) |
+| `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in an executable the backend does not load: a file with a shebang that is not `main` and that `main` does not require, directly or not |
+| `G2.js.volumio-require` | No `require`, `import` or `import()` of a path under `/volumio/` (a string or a template literal the gate can read), except exactly `/volumio/node_modules/v-conf` |
+| `G2.js.async-method` | No `async` method that Volumio calls (lifecycle, `getUIConfig`, `getConf`, `setConf`, music service methods) on the controller `main` exports: it must return a kew promise. The controller is found through `module.exports = X`, `exports.default = X` or `export default`, one require away at most (`index.js` requiring `./dist/...`); a controller the gate cannot resolve gives no finding |
 | `G2.js.command-router-override` | No replacing `commandRouter` methods |
 | `G2.js.console-log` | No `console.log` |
 | `G2.shell.*` | `install.sh` makes `set -eu` its first command and never `set +e`, and has no `\|\| true`; `uninstall.sh` may go on past what is already gone. No `pipefail`. The package tools only as `apt-get update` and `apt-get install` of the packages `system.apt` declares, named one by one (no variables, no local `.deb`), their `remove` and `purge` in `uninstall.sh`, and queries (`dpkg --print-architecture`, `dpkg -l`, `apt-mark show*`): no upgrade, no other removal, no `apt-key`, and no other package manager (npm, pip, gem, cargo, go, snap, flatpak). Each download is saved to a file that a later line checks: a digest check (`sha256sum -c`, `sha512sum -c`, `shasum -a 256 -c`, or a digest computed and compared) against a digest written in the script or a checksum file the script did not download or had signed, or a signature check (`openssl ... -verify`, `gpgv`, `gpg --verify`, `minisign -V`, `signify -V`, `cosign verify-blob`) against a key the script did not download. None is piped to a shell. No sudoers. Volumio runs both scripts with `sh` (dash): the shebang is ignored, so a `-e` there does not count, and dash has no `pipefail` |
+| `G2.shell.sudo-stdin` | No password piped into `sudo` (`-S`, `--stdin`, `-kS`), in any shell script that ships, `uninstall.sh` included, and in `sudo` run through `child_process` |
 | `G2.shellcheck.SC*` | ShellCheck warnings and errors, checked as dash, when `shellcheck` is installed (CI always has it) |
 | `G2.secret` | No private key or service token (AWS, GitHub, Slack, Google API, Stripe) in the files the package ships; the finding names the kind, never the secret |
 | `G2.secret.*` | gitleaks' default rules on the lines the built-in patterns did not flag, when `gitleaks` is installed (CI always has it). The plugin's `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored. `generic-api-key` guesses from how random a string looks, so it is a warning |
-| `G2.audit` (`package`) | No high or critical `npm audit` advisory on the production dependencies; a warning for v1, and a warning when the audit cannot run |
-| `G2.licence` (`package`) | Every production dependency has a licence: none, `UNLICENSED` or `SEE LICENSE IN` is an error (a warning for v1), and a package with no `license` field but a licence file or a License section in its README is a warning; copyleft (GPL, LGPL, AGPL) and unrecognised licences are warnings |
+| `G2.audit` (`package`) | No high or critical `npm audit` advisory on the production dependencies; a warning for a plugin without `volumio-plugin.json`, and when the audit cannot run |
+| `G2.licence` (`package`) | Every production dependency has a licence: none, `UNLICENSED` or `SEE LICENSE IN` is an error (a warning for a plugin without `volumio-plugin.json`), and a package with no `license` field but a licence file or a License section in its README is a `G2.licence.no-field` warning; copyleft (GPL, LGPL, AGPL) and unrecognised licences are warnings |
 
-Inline `eslint-disable` comments, `# shellcheck` directives and `.shellcheckrc` are ignored: a plugin cannot switch a check off. `registry/g2-baseline.json` holds the violations each published plugin has today: they show as one warning per rule and file, and any new one blocks. A v1 plugin with no baseline gets warnings; a v2 plugin gets errors. Regenerate it with `node scripts/g2-baseline.js <plugins-dir>`, in the build container, which has the ShellCheck and gitleaks versions CI pins (`scripts/install-tools.sh`).
+Inline `eslint-disable` comments, `# shellcheck` directives and `.shellcheckrc` are ignored: a plugin cannot switch a check off. `registry/g2-baseline.json` holds the violations each published plugin has today: they show as one warning per rule and file, and any new one blocks. A plugin with no baseline gets errors, with or without `volumio-plugin.json`: there is no grace for a plugin that was not published. `src/severity.js` is the one table of which rules are warnings. A baseline belongs to the folder the plugin was published from (its id, or the folder `registry/baseline-folders.json` names): a new plugin that takes a published id gets errors. Regenerate it with `node scripts/g2-baseline.js <plugins-dir>`, in the build container, which has the ShellCheck and gitleaks versions CI pins (`scripts/install-tools.sh`).
 
 ## Build
 
@@ -110,7 +114,7 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 | Rule | Checks |
 | --- | --- |
 | `G3.native-arch` | Every package with `.node` modules has one built for the target architecture, and its `build/` ones all are |
-| `G3.lockfile` | `package-lock.json` is committed; a warning for v1 plugins |
+| `G3.lockfile` | `package-lock.json` is committed; a warning for a plugin without `volumio-plugin.json` |
 
 ## G4 and G5: sandbox
 

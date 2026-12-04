@@ -31,7 +31,7 @@ const installed = (deps) => {
 };
 const brief = (findings) => findings.map((f) => `${f.severity} ${f.rule} ${f.message}`);
 
-test('each installed dependency is checked: missing blocks v2, copyleft and unknown are warnings', () => {
+test('each installed dependency is checked: missing blocks a plugin with volumio-plugin.json, copyleft and unknown are warnings', () => {
   const dir = installed({
     ok: { license: 'MIT' },
     gpl: { license: 'GPL-3.0' },
@@ -40,22 +40,22 @@ test('each installed dependency is checked: missing blocks v2, copyleft and unkn
     '@scope/legacy': { licenses: [{ type: 'Apache-2.0' }] },
     'nested/node_modules/deep': { name: 'deep', license: 'UNLICENSED' },
   });
-  assert.deepEqual(brief(licenceFindings(dir, 'v2')), [
+  assert.deepEqual(brief(licenceFindings(dir, 'manifest')), [
     'warning G2.licence.copyleft gpl@1.0.0: GPL-3.0',
     'error G2.licence.missing deep@1.0.0: UNLICENSED',
     'error G2.licence.missing none@1.0.0: no licence',
     'warning G2.licence.unknown odd@1.0.0: WTFPL',
   ]);
-  assert.deepEqual(licenceFindings(dir, 'v1').map((f) => f.severity), ['warning', 'warning', 'warning', 'warning']);
+  assert.deepEqual(licenceFindings(dir, 'package.json').map((f) => f.severity), ['warning', 'warning', 'warning', 'warning']);
 });
 
 test('a dependency with no license field but a licence file or README section is a warning; with neither, an error', () => {
   const dir = installed({ ms: {}, readme: {}, bare: {} });
   writeFileSync(join(dir, 'node_modules', 'ms', 'LICENSE'), '(The MIT License)\n');
   writeFileSync(join(dir, 'node_modules', 'readme', 'README.md'), '# readme\n\n## License\n\nMIT\n');
-  assert.deepEqual(brief(licenceFindings(dir, 'v2')), [
+  assert.deepEqual(brief(licenceFindings(dir, 'manifest')), [
     'error G2.licence.missing bare@1.0.0: no licence',
-    'warning G2.licence.missing ms@1.0.0: no license field; licence in LICENSE',
-    'warning G2.licence.missing readme@1.0.0: no license field; licence in README.md',
+    'warning G2.licence.no-field ms@1.0.0: no license field; licence in LICENSE',
+    'warning G2.licence.no-field readme@1.0.0: no license field; licence in README.md',
   ]);
 });

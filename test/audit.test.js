@@ -16,21 +16,21 @@ const report = {
 };
 const brief = (findings) => findings.map((f) => `${f.severity} ${f.rule} ${f.message}`);
 
-test('high and critical vulnerabilities in production dependencies: errors for v2, warnings for v1', () => {
-  assert.deepEqual(brief(auditFindings(report, 'v2')), [
+test('high and critical vulnerabilities in production dependencies: errors with volumio-plugin.json, warnings without', () => {
+  assert.deepEqual(brief(auditFindings(report, 'manifest')), [
     'error G2.audit minimist <0.2.4: critical (Prototype Pollution in minimist)',
     'error G2.audit mkdirp 0.4.1 - 0.5.1: critical (through minimist)',
   ]);
-  assert.deepEqual(auditFindings(report, 'v1').map((f) => f.severity), ['warning', 'warning']);
+  assert.deepEqual(auditFindings(report, 'package.json').map((f) => f.severity), ['warning', 'warning']);
 });
 
 test('the fix says whether a fixed version exists', () => {
-  const [minimist, mkdirp] = auditFindings(report, 'v2');
+  const [minimist, mkdirp] = auditFindings(report, 'manifest');
   assert.match(minimist.fix, /npm audit fix/);
   assert.match(mkdirp.fix, /no fixed version/);
 });
 
 test('an audit that could not run is a warning, not a pass and not a block', () => {
-  assert.deepEqual(brief(auditFindings(undefined, 'v2')), ['warning G2.audit.unavailable npm audit did not run']);
-  assert.deepEqual(brief(auditFindings({ error: { code: 'ENOTFOUND' } }, 'v2')), ['warning G2.audit.unavailable npm audit did not run: ENOTFOUND']);
+  assert.deepEqual(brief(auditFindings(undefined, 'manifest')), ['warning G2.audit.unavailable npm audit did not run']);
+  assert.deepEqual(brief(auditFindings({ error: { code: 'ENOTFOUND' } }, 'manifest')), ['warning G2.audit.unavailable npm audit did not run: ENOTFOUND']);
 });

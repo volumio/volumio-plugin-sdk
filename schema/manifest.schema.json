@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://volumio.com/schemas/plugin/manifest-v2.json",
+  "$id": "https://volumio.com/schemas/plugin/manifest.json",
   "title": "Volumio plugin manifest (volumio-plugin.json)",
   "type": "object",
   "additionalProperties": false,
@@ -24,11 +24,11 @@
       "type": "string",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
-    "title": { "description": "Name shown in the store and the UI (v1 prettyName)", "type": "string", "minLength": 1, "maxLength": 80 },
-    "description": { "description": "What the plugin does (v1 details)", "type": "string", "minLength": 1 },
-    "icon": { "description": "Font Awesome class, as in v1", "type": "string", "minLength": 1 },
+    "title": { "description": "Name shown in the store and the UI (prettyName in package.json)", "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "description": "What the plugin does (details in package.json)", "type": "string", "minLength": 1 },
+    "icon": { "description": "Font Awesome class, as in package.json", "type": "string", "minLength": 1 },
     "changelog": { "type": "string" },
-    "bootPriority": { "description": "Start group, as v1 boot_priority. Default 100", "type": "integer", "minimum": 1, "maximum": 100 },
+    "bootPriority": { "description": "Start group, as boot_priority in package.json. Default 100", "type": "integer", "minimum": 1, "maximum": 100 },
     "engines": {
       "type": "object",
       "additionalProperties": false,

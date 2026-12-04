@@ -15,13 +15,13 @@ const pathOf = (e) => {
 /** @param {import('ajv').ErrorObject} e */
 const messageOf = (e) => {
   if (e.keyword === 'required') return 'is missing';
-  if (e.keyword === 'additionalProperties') return 'is not a v2 manifest field';
+  if (e.keyword === 'additionalProperties') return 'is not a manifest field';
   if (e.keyword === 'enum') return `must be one of: ${e.params.allowedValues.join(', ')}`;
   return e.message ?? 'is invalid';
 };
 
 /**
- * Validates a v2 manifest. One error per path: anyOf branches would otherwise repeat it.
+ * Validates a manifest. One error per path: anyOf branches would otherwise repeat it.
  * @param {unknown} manifest
  * @returns {Array<{ path: string, message: string }>}
  */
