@@ -157,6 +157,8 @@ jobs:
           SANDBOX_FORCE_QEMU: 1
         run: sdk/scripts/arm32.sh
       # Exit 1 means gate errors or a sandbox that could not run: the gates job tells them apart.
+      - if: matrix.arch == 'armhf'
+        run: sdk/scripts/tmp-diag.sh
       - run: time node sdk/bin/volumio-plugin.js sandbox dist-plugin/*.zip --json > sandbox.json || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
