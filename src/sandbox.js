@@ -31,8 +31,8 @@ export const sandboxArchOf = (zip) => {
 // scripts/sandbox-image.sh builds them and .github/workflows/sandbox-image.yml publishes them from
 // main. Pin only a digest a run on main printed. Docker pulls the image on first use.
 const IMAGES = {
-  armhf: 'ghcr.io/volumio/volumio-sandbox:4.245-armhf@sha256:7831e74d82fccf9143a1d162884aaea43d65f532fc0450ddf96c0fb3161b94f2',
-  amd64: 'ghcr.io/volumio/volumio-sandbox:4.245-amd64@sha256:90d4f459bf47b023f40449e884d1064eac1f089907b07dae7fd4aab360c42039',
+  armhf: 'ghcr.io/volumio/volumio-sandbox:4.245-armhf@sha256:0ec240e9169fa67478a69be3dff8d1ea189826e440effa925a5053bc4299395a',
+  amd64: 'ghcr.io/volumio/volumio-sandbox:4.245-amd64@sha256:ed0093b43e384e82451ec383aa6afce79b5c2f4cad0a5faf357ccea540c14aee',
 };
 /** The published sandbox image for arch, pinned by digest. */
 export const sandboxImage = (arch = ARCH) => IMAGES[arch];
