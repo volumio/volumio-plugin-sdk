@@ -16,6 +16,8 @@
  *   imageFolders?: string[],               declared writes that were folders of the image before the install
  *   shippedUnits?: string[],               unit files on the system before the install
  *   hashes?: Record<string, string|null>,  sha256 of each file the baseline changed; null where its two runs differ
+ *   hashesBefore?: Record<string, string>, sha256 before the install of the files the boot wrote
+ *   untouchedByInstall?: string[],         baseline only: files each boot writes anew that its installs leave alone
  *   accounts?: AccountChanges[],
  *   alternatives?: Alternative[],
  *   alternativeLinks?: { link: string, name: string }[],
@@ -74,6 +76,8 @@ export const parseDiff = (text) =>
 
 const under = (path, root) => path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
 const underAny = (path, roots) => roots.some((root) => under(path, root));
+/** A path G4 never judges, whoever changes it. */
+export const ignoredByG4 = (path) => underAny(path, ALWAYS);
 // *.example.com covers every subdomain, not example.com itself.
 const hostMatches = (host, pattern) => (pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) : host === pattern);
 const isAddress = (host) => /^[\d.]+$/.test(host) || host.includes(':');
@@ -139,10 +143,15 @@ function pluginChanges(manifest, run, baseline) {
   const aampp = (manifest.permissions ?? []).includes('aampp');
   const { links } = alternativesOf(run);
   // What the baseline changed the same way is Volumio's: same path and kind, and the same content
-  // unless its own two runs disagreed on it.
+  // unless its own two runs disagreed on it. A file each boot writes anew, that Volumio's installs
+  // leave alone, keeps the content it had before this install; one the boot wrote after the
+  // snapshot has no content before, so it is not compared.
   const fromBaseline = baseline ? leaves(baseline.changes) : [];
-  const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) &&
-    (baseline.hashes?.[c.path] == null || baseline.hashes[c.path] === run.hashes?.[c.path]);
+  const untouched = baseline?.untouchedByInstall ?? [];
+  const sameContent = (path) => (baseline.hashes?.[path] == null
+    ? !untouched.includes(path) || run.hashesBefore?.[path] == null || run.hashesBefore[path] === run.hashes?.[path]
+    : baseline.hashes[path] === run.hashes?.[path]);
+  const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) && sameContent(c.path);
   const notThePlugins = (c) => underAny(c.path, [...ALWAYS, ...BY_ENTRY]) || PRIVATE_TMP.test(c.path) || links.includes(c.path) || packageFiles.includes(c.path) ||
     packageUnits.includes(unitOf(c.path)) || (c.kind !== 'D' && (dpkgWritten.includes(c.path) || (aampp && c.path === '/etc/asound.conf')));
   return leaves(run.changes).filter((c) => !sameAsBaseline(c) && !notThePlugins(c));
