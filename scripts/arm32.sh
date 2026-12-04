@@ -18,7 +18,7 @@ cpu=$( (grep -m1 -E 'model name|Model|Hardware' /proc/cpuinfo || lscpu | grep -m
 cpu=${cpu:-unknown}
 
 if [ "${1:-}" = --check ]; then
-  if runs_arm32; then native=true; else native=false; fi
+  if [ -z "${SANDBOX_FORCE_NOT_NATIVE:-}" ] && runs_arm32; then native=true; else native=false; fi
   echo "linux/arm/v7 runs natively on this host: $native (CPU: $cpu)"
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     printf 'native=%s\ncpu=%s\n' "$native" "$cpu" >> "$GITHUB_OUTPUT"

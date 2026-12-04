@@ -138,6 +138,8 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(needs.plan.outputs.sandbox) }}
+    env:
+      SANDBOX_FORCE_NOT_NATIVE: 1
     outputs:
       retry_armhf: ${{ steps.attempt.outputs.retry }}
       cpu_armhf: ${{ steps.attempt.outputs.cpu }}
