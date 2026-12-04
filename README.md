@@ -55,7 +55,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 
 ## Function registry
 
-`registry/functions.json` lists one entry per function: `id`, `title`, the one `plugin` kept, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. A duplicate moves to Deprecated only through the process in [Duplicates and Deprecated](https://developers.volumio.com/plugins/concepts/pull-request-to-store#duplicates-and-deprecated): automatic in the new plugin store, on the checks, release activity and telemetry, with the author told and 90 days to answer. Until then no plugin moves to Deprecated.
+`registry/functions.json` lists one entry per function: `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store: ranking below the recommended plugin never deprecates one. A plugin moves to Deprecated only for cause, as [Duplicates and Deprecated](https://developers.volumio.com/plugins/concepts/pull-request-to-store#duplicates-and-deprecated) explains, and its users are then shown the recommended plugin.
 
 ## G2: static checks
 
