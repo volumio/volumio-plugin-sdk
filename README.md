@@ -89,7 +89,9 @@ jobs:
       path: .   # plugin folder inside the repository
 ```
 
-It runs one build per architecture the manifest declares (`volumio-plugin arch`), each through `scripts/build.sh`, in the Volumio build container: Debian Bookworm, Node 20, ShellCheck from Bookworm, gitleaks pinned by version and sha256, under QEMU for ARM. The gate findings also go to the run summary, and the zips are uploaded as `<artifact>-<arch>` (`artifact` defaults to `plugin`). With `report-only: true`, gate errors are reported without failing the build; a build that cannot run still fails. Run the same build locally with Docker:
+It runs one build per architecture the manifest declares (`volumio-plugin arch`), each through `scripts/build.sh`, in two Volumio build containers: the first runs the plugin's npm scripts and ends, and a fresh one runs the gates, zips and writes the provenance, so no code of the plugin runs where the gates do. The containers are Debian Bookworm, Node 20, ShellCheck from Bookworm, gitleaks pinned by version and sha256, under QEMU for ARM. Then each armhf and amd64 package runs in the G4/G5 sandbox of its architecture (an arm64 one has none). A last job, on a clean runner, adds the sandbox's findings to the provenance. The gate findings also go to the run summary, and the zips are uploaded as `<artifact>-<arch>` (`artifact` defaults to `plugin`). With `report-only: true`, gate errors are reported without failing the build; a build that cannot run still fails.
+
+The sandbox job runs the plugin as root on its runner, so it gets no token and hands over only its result. The last job uses the build's files only when they match the sha256 a job read from them before the sandbox started, and keeps only G4 and G5 findings from the result, each on one line. So the sandbox job cannot change the package or its G1–G3 findings; a dishonest plugin can still fake its own G4/G5 result. npm audit reads only the lockfile, in a folder of its own, so an `.npmrc` the plugin ships cannot point it at another registry. Use `<artifact>-<arch>`: `-build` holds the package before the sandbox, and `-sandbox` holds the sandbox's raw result. A job that uploads to a store runs after the last one and is the only one with `id-token`. Run the same build locally with Docker:
 
 ```bash
 [REPORT_ONLY=true] scripts/build.sh <plugin-dir> <armhf|amd64|arm64> [out-dir]
@@ -101,7 +103,7 @@ A repository with one plugin per top-level folder, like `volumio-plugins-sources
 
 - `<id>-<version>-<arch>.zip`: for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible
 - `<zip>.sha256`
-- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), every gate finding
+- `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), every gate finding. The reusable workflow adds the G4/G5 findings to `gates`, counts them in `gates.errors` and `gates.warnings`, and sets `gates.sandbox` to `{ "volumio": "<release>" }`, or to `null` for an architecture without a sandbox
 
 It prints the findings, the zip and its sha256 on stdout (npm's output goes to stderr), and exits 1 when a gate finds an error, unless `--report-only` is given. A build that cannot run (a failing `npm install` or `npm run build`) exits 1 either way.
 
@@ -132,19 +134,19 @@ What Volumio itself does meanwhile is left out: the sandbox first runs the hello
 
 G4 and G5 measure honest plugins: the plugin is root in the sandbox and could hide what it does. G2 and review stand against the others. `network` is checked from the install to 15 seconds after the start: a host contacted later is reviewed, not proven.
 
-Build an image once per architecture with Docker; it needs about 15 GB free on Docker's disk. It is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in the script): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container:
+The sandbox is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in `scripts/sandbox-image.sh`): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container. Volumio publishes it on GHCR, `ghcr.io/volumio/volumio-sandbox:<version>-<arch>`, and the CLI runs it pinned by digest: Docker pulls it on first use.
 
 ```bash
-scripts/sandbox-image.sh armhf   # tag volumio-sandbox:<version>-armhf
-scripts/sandbox-image.sh amd64   # tag volumio-sandbox:<version>-amd64
 volumio-plugin sandbox <zip> [--json]
 ```
+
+The image is published only from `main`, by `.github/workflows/sandbox-image.yml`, and a digest is pinned in `src/sandbox.js` only when a run on `main` printed it. A new Volumio release therefore takes two pull requests: one changes the script, the next pins what `main` published. `scripts/sandbox-image.sh armhf|amd64` builds the same image locally, with about 15 GB free on Docker's disk.
 
 The zip runs in the sandbox of the architecture it was built for (`<id>-<version>-<arch>.zip`). There is none for arm64. armhf runs natively on 64-bit ARM Linux, GitHub's `ubuntu-24.04-arm` runners included, and amd64 on x86-64. Other computers emulate them: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does. A job that runs the sandbox on other people's plugins holds no secret and no `id-token`; packaging and attesting belong in another job.
 
 ## Releasing
 
-Bump `version` in `package.json` and the `sdk-ref` default in `.github/workflows/build.yml` together (a test fails otherwise), merge, then tag `v<version>` on `main`. Release tags cannot be moved or deleted. Plugin repositories call the workflow at a tag, never at `main`; actions are pinned by commit and the build image by digest.
+Bump `version` in `package.json`, merge, then tag `v<version>` on `main`. The reusable workflow runs the SDK of its own commit (`job.workflow_sha`), so the tag a plugin repository calls is also the SDK that builds it: no caller can choose another. Release tags cannot be moved or deleted. Plugin repositories call the workflow at a tag, never at `main`; actions are pinned by commit and the build image by digest.
 
 Publishing the GitHub release publishes the same version to npm (`.github/workflows/publish.yml`), after the tests and a check that the tag is `v` plus the package version. It uses npm trusted publishing: no npm token is stored, the package on npmjs.com trusts this repository's `publish.yml`, and every version carries a provenance attestation. The first version was published by hand, because npm sets a trusted publisher only on a package that already exists.
 

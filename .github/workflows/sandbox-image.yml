@@ -1,0 +1,48 @@
+# Publishes the sandbox images that src/sandbox.js pins by digest: the Volumio release that
+# scripts/sandbox-image.sh pins, one tag per architecture, ghcr.io/volumio/volumio-sandbox:<version>-<arch>.
+# It runs only on main: a digest is pinned only when a run on main printed it, so every pinned image
+# was built from reviewed code. A version bump takes two pull requests: the script, then the pin.
+name: Publish sandbox image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/sandbox-image.sh
+      - scripts/publish-sandbox-image.sh
+      - .github/workflows/sandbox-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    # workflow_dispatch can name any branch: only main publishes.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # armhf builds natively on 64-bit ARM: under emulation systemd does not boot.
+          - { arch: armhf, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The image build needs about 15 GB; the runner keeps about 14 GB free.
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      # The build reads downloaded content: the token comes only in the next step.
+      - env:
+          ARCH: ${{ matrix.arch }}
+        run: scripts/sandbox-image.sh "$ARCH" "$(scripts/publish-sandbox-image.sh --ref "$ARCH")"
+      - env:
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/publish-sandbox-image.sh --push "$(scripts/publish-sandbox-image.sh --ref "$ARCH")"

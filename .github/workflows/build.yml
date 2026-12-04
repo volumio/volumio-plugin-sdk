@@ -1,5 +1,8 @@
-# Reusable workflow: builds a Volumio plugin for each architecture it declares,
-# runs the gates on the built package, and uploads zip + sha256 + provenance.
+# Reusable workflow: builds a Volumio plugin for each architecture it declares, runs the gates on
+# the built package (G1-G3 in the build, G4/G5 in the sandbox), and uploads zip + sha256 + provenance.
+# The sandbox job runs the plugin as root on its runner: it holds no token, and the gates job checks
+# the build's files against the sha256 the build job recorded before trusting anything.
+# A job that uploads to the store gets id-token, after gates; build and sandbox never do.
 name: Build Volumio plugin
 
 on:
@@ -9,10 +12,6 @@ on:
         description: Plugin folder inside the repository
         type: string
         default: .
-      sdk-ref:
-        description: volumio-plugin-sdk ref whose CLI builds the plugin; defaults to this release
-        type: string
-        default: v0.3.10
       report-only:
         description: Report gate errors without failing the build (a build that cannot run still fails)
         type: boolean
@@ -30,15 +29,20 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       arch: ${{ steps.arch.outputs.arch }}
+      sandbox: ${{ steps.arch.outputs.sandbox }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: plugin
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
@@ -48,7 +52,9 @@ jobs:
           PLUGIN_PATH: plugin/${{ inputs.path }}
         run: |
           arch=$(node sdk/bin/volumio-plugin.js arch "$PLUGIN_PATH")
+          sandbox=$(node sdk/bin/volumio-plugin.js arch "$PLUGIN_PATH" --sandbox)
           echo "arch=$arch" >> "$GITHUB_OUTPUT"
+          echo "sandbox=$sandbox" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -61,11 +67,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: plugin
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: volumio/volumio-plugin-sdk
-          ref: ${{ inputs.sdk-ref }}
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
           path: sdk
+          persist-credentials: false
       - if: matrix.arch != 'amd64'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - env:
@@ -76,6 +86,119 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
+          name: ${{ inputs.artifact }}-${{ matrix.arch }}-build
+          path: dist-plugin/
+          if-no-files-found: error
+
+  # The sha256 of every file each build left, read before the sandbox job, which runs the plugin as
+  # root, starts. No code of the plugin runs here; the gates job checks the files against them.
+  sums:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ inputs.artifact }}-*-build
+          path: builds
+      # Two lines: inside echo, a failing node would leave the output empty and the step green.
+      - id: sums
+        env:
+          ARTIFACT: ${{ inputs.artifact }}
+          ARCHES: ${{ needs.plan.outputs.arch }}
+        run: |
+          sums=$(node sdk/scripts/provenance.js sums builds "$ARTIFACT" "$ARCHES")
+          echo "sums=$sums" >> "$GITHUB_OUTPUT"
+
+  # G4 and G5: the package in a Volumio release booted in a container (README, "G4 and G5: sandbox").
+  sandbox:
+    needs: [plan, sums]
+    if: needs.plan.outputs.sandbox != '[]'
+    permissions: {}
+    runs-on: ${{ matrix.arch == 'armhf' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.plan.outputs.sandbox) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.arch }}-build
+          path: dist-plugin
+      # Exit 1 means gate errors or a sandbox that could not run: the gates job tells them apart.
+      - run: node sdk/bin/volumio-plugin.js sandbox dist-plugin/*.zip --json > sandbox.json || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.arch }}-sandbox
+          path: sandbox.json
+          if-no-files-found: error
+
+  # A clean runner: checks the build's files, adds G4/G5 to the provenance, uploads the result.
+  gates:
+    needs: [plan, sums, sandbox]
+    if: ${{ !cancelled() && needs.sums.result == 'success' && needs.sandbox.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.plan.outputs.arch) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: volumio/volumio-plugin-sdk
+          # The SDK of this very workflow file: a caller cannot pick another one. Never empty: an
+          # empty ref would check out the default branch instead.
+          ref: ${{ job.workflow_sha || 'job.workflow_sha-is-missing' }}
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci --prefix sdk --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.arch }}-build
+          path: dist-plugin
+      - if: contains(fromJSON(needs.plan.outputs.sandbox), matrix.arch)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.arch }}-sandbox
+          path: sandbox
+      - env:
+          SUMS: ${{ needs.sums.outputs.sums }}
+          ARCH: ${{ matrix.arch }}
+        run: node sdk/scripts/provenance.js sandbox dist-plugin "$ARCH" "$SUMS" sandbox/sandbox.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
           name: ${{ inputs.artifact }}-${{ matrix.arch }}
           path: dist-plugin/
           if-no-files-found: error
+      - env:
+          REPORT_ONLY: ${{ inputs.report-only }}
+        run: node sdk/scripts/provenance.js verdict dist-plugin | tee -a "$GITHUB_STEP_SUMMARY"

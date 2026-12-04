@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin } from '../src/package.js';
+import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin, sealPackage } from '../src/package.js';
 
 const elf = (machine) => {
   const b = Buffer.alloc(64);
@@ -244,4 +244,24 @@ test('package --report-only reports gate errors without failing, but a build tha
   const failed = cli(broken, '--report-only');
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /npm run build failed/);
+});
+
+test('seal runs no code of the plugin and writes nothing outside the stage', () => {
+  const src = plugin({ 'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'touch built-by-plugin' } } });
+  // A stage as a hostile build could leave it: package.json a link to a file outside.
+  const stage = tree({ 'volumio-plugin.json': manifest, 'index.js': 'module.exports = function () {};', 'README.md': '# Example', LICENSE: 'MIT', 'i18n/strings_en.json': '{}' });
+  const outside = join(tree({ 'victim.json': '{}' }), 'victim.json');
+  symlinkSync(outside, join(stage, 'package.json'));
+  sealPackage(src, stage, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
+  assert.equal(readFileSync(outside, 'utf8'), '{}', 'the file the link named is untouched');
+  assert.ok(lstatSync(join(stage, 'package.json')).isFile());
+  assert.ok(!existsSync(join(stage, 'built-by-plugin')), 'the build script did not run');
+});
+
+test('the lockfile gate reads the source: a lockfile the build wrote does not count', () => {
+  const pkg = { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'true' } };
+  const src = plugin({ 'package.json': pkg });
+  const stage = tree({ 'volumio-plugin.json': manifest, 'package.json': pkg, 'package-lock.json': '{}', 'index.js': 'module.exports = function () {};', 'README.md': '# Example', LICENSE: 'MIT', 'i18n/strings_en.json': '{}' });
+  const { provenance } = sealPackage(src, stage, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
+  assert.ok(provenance.gates.findings.some((f) => f.rule === 'G3.lockfile'));
 });

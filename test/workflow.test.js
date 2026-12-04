@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SANDBOX_ARCHES, SANDBOX_VERSION } from '../src/sandbox.js';
+import { SANDBOX_ARCHES, SANDBOX_VERSION, sandboxImage } from '../src/sandbox.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('the reusable workflow builds with the SDK of its own release', () => {
-  const { version } = JSON.parse(read('package.json'));
-  const sdkRef = read('.github/workflows/build.yml').match(/sdk-ref:\n(?:\s+\w+:.*\n)*?\s+default:\s*(\S+)/)?.[1];
-  assert.equal(sdkRef, `v${version}`);
+test('the reusable workflow builds with the SDK of its own commit, which no caller can choose', () => {
+  const workflow = read('.github/workflows/build.yml');
+  assert.doesNotMatch(workflow, /sdk-ref/);
+  const refs = [...workflow.matchAll(/repository: volumio\/volumio-plugin-sdk\n(?:\s+#.*\n)*\s+ref: (.+)/g)].map((m) => m[1]);
+  assert.equal(refs.length, 5);
+  assert.ok(refs.every((ref) => ref.startsWith('${{ job.workflow_sha ||')), refs.join(', '));
 });
 
 // Every remote `uses:` value, quoted or not, that is not pinned to a commit; local ./ workflows are exempt.
@@ -34,5 +36,23 @@ test('the sandbox image pins the Volumio release of each architecture and the to
     const block = script.match(new RegExp(`^  ${arch}\\)\\n([\\s\\S]*?);;`, 'm'))?.[1] ?? '';
     assert.ok(block.match(/url=(\S+)/)?.[1].includes(`/${version}/`), `${arch}: URL matches VOLUMIO_VERSION`);
     assert.match(block, /sha256=[0-9a-f]{64}/, `${arch}: sha256 pinned`);
+  }
+});
+
+test('the sandbox runs the published image of its release, pinned by digest', () => {
+  for (const arch of SANDBOX_ARCHES) {
+    assert.match(sandboxImage(arch), new RegExp(`^ghcr\\.io/volumio/volumio-sandbox:${SANDBOX_VERSION.replace('.', '\\.')}-${arch}@sha256:[0-9a-f]{64}$`));
+  }
+});
+
+test('the sandbox image is published only from main', () => {
+  const workflow = read('.github/workflows/sandbox-image.yml');
+  assert.match(workflow, /push:\n\s+branches: \[main\]/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/, 'workflow_dispatch from a branch publishes nothing');
+});
+
+test('no step hides a failing command inside echo', () => {
+  for (const file of ['build.yml', 'sandbox-image.yml', 'ci.yml']) {
+    assert.doesNotMatch(read(`.github/workflows/${file}`), /echo "[^"\n]*\$\(/, file);
   }
 });

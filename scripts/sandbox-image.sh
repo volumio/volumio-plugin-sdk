@@ -83,6 +83,7 @@ docker run --rm -v "$work:/work" "$TOOLS_IMAGE" \
   docker import --platform "$platform" \
     --change 'ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
     --change "LABEL org.volumio.version=$VOLUMIO_VERSION" \
+    --change 'LABEL org.opencontainers.image.source=https://github.com/volumio/volumio-plugin-sdk' \
     --change 'CMD ["/sbin/init"]' \
     - "$tag" > /dev/null
 

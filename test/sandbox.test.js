@@ -85,10 +85,13 @@ test('a package without install.sh is refused before any container starts', asyn
   assert.deepEqual(rules(await sandbox(pkg(t, null))), ['G4.install install.sh is missing: Volumio refuses the install']);
 });
 
-// The rest boots the image scripts/sandbox-image.sh builds.
+// The rest boots the published sandbox image. SANDBOX_PULL=1 pulls it when missing, as CI on an
+// ARM runner does; otherwise these tests run only where it was pulled already.
 // A Docker that does not answer counts as no image, rather than hanging the whole suite.
-const hasImage = spawnSync('docker', ['image', 'inspect', sandboxImage()], { stdio: 'ignore', timeout: 15000 }).status === 0;
-const skip = !hasImage && `${sandboxImage()} not built`;
+const docker = (args, timeout) => spawnSync('docker', args, { stdio: 'ignore', timeout }).status === 0;
+const hasImage = docker(['image', 'inspect', sandboxImage()], 15000)
+  || (process.env.SANDBOX_PULL === '1' && docker(['pull', '--platform', 'linux/arm/v7', sandboxImage()], 600000));
+const skip = !hasImage && `${sandboxImage()} not pulled (SANDBOX_PULL=1 pulls it)`;
 let baseline;
 before(async () => {
   if (hasImage) baseline = await sandboxBaseline();

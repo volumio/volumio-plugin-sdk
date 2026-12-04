@@ -1,4 +1,4 @@
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -104,12 +104,12 @@ const run = (cmd, args, cwd) => {
 };
 
 const hasProdDeps = (pkg) => Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies }).length > 0;
+const needsInstall = (pkg) => hasProdDeps(pkg) || Boolean(pkg.scripts?.build);
 
 /** Installs the production dependencies inside the package, building the plugin first if it has a build script. */
-const installDependencies = (stage, pkg, source) => {
-  const hasDeps = hasProdDeps(pkg);
+const installDependencies = (stage, pkg) => {
+  if (!needsInstall(pkg)) return;
   const build = pkg.scripts?.build;
-  if (!hasDeps && !build) return [];
   const locked = existsSync(join(stage, 'package-lock.json'));
   const install = (prodOnly) => run('npm', [locked ? 'ci' : 'install', '--no-audit', '--no-fund', ...(prodOnly ? ['--omit=dev'] : [])], stage);
   if (build) {
@@ -119,14 +119,16 @@ const installDependencies = (stage, pkg, source) => {
   } else {
     install(true);
   }
-  return locked ? [] : [{
-    rule: 'G3.lockfile',
-    severity: source === 'v1' ? 'warning' : 'error',
-    file: 'package-lock.json',
-    message: 'no package-lock.json: the dependencies are not reproducible',
-    fix: 'Commit package-lock.json',
-  }];
 };
+
+// Read from the source: npm install writes a lockfile into the stage.
+const lockfileFindings = (src, pkg, source) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
+  rule: 'G3.lockfile',
+  severity: source === 'v1' ? 'warning' : 'error',
+  file: 'package-lock.json',
+  message: 'no package-lock.json: the dependencies are not reproducible',
+  fix: 'Commit package-lock.json',
+}]);
 
 /** Deterministic zip: sorted entries, one fixed mtime, no extra attributes, UTC. */
 const zip = (stage, target, epoch) => {
@@ -141,34 +143,48 @@ const zip = (stage, target, epoch) => {
 };
 
 /**
- * Builds the installable package of a plugin for one architecture, runs the gates on it,
- * and writes <id>-<version>-<arch>.zip, its .sha256 and the provenance next to it.
+ * Copies the plugin into the empty folder stage and builds it there: this runs the plugin's npm
+ * scripts. The Volumio build runs it in a container of its own, so no code of the plugin runs where
+ * the gates do (sealPackage).
  * @param {string} src plugin source folder
- * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
- *   functions?: string[], baseline?: Record<string, Record<string, number>> }} options
+ * @param {string} stage empty folder
+ * @param {{ out: string }} options the out folder, left out of the copy
  */
-export function packagePlugin(src, { out, arch, epoch, meta = {}, functions, baseline }) {
-  const stage = mkdtempSync(join(tmpdir(), 'volumio-plugin-'));
+export function preparePackage(src, stage, { out }) {
   // An out folder inside the plugin would ship the packages built before.
   const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && resolve(p) !== resolve(out);
   cpSync(src, stage, { recursive: true, filter: ships });
+  installDependencies(stage, load(stage).pkg ?? {});
+}
+
+/**
+ * Runs the gates on a stage preparePackage built, and writes <id>-<version>-<arch>.zip, its .sha256
+ * and the provenance next to it. Runs no code of the plugin.
+ * @param {string} src plugin source folder, as committed
+ * @param {string} stage the built plugin
+ * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
+ *   functions?: string[], baseline?: Record<string, Record<string, number>> }} options
+ */
+export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions, baseline }) {
   const pkgFile = join(stage, 'package.json');
-  const source = load(stage);
+  const source = load(src);
   // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
   // G3 still stops a native module built for this machine.
   const host = archOf(process.arch);
   const declared = source.manifest?.arch ?? [];
   const target = arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
-  // The gates run on the tree that ships: the build can write files.
-  const installed = installDependencies(stage, source.pkg ?? {}, source.source);
   // Volumio reads package.json: a v2 plugin's is generated from volumio-plugin.json as the build left it.
+  // Removed first: a link left by the build would carry the write outside the stage.
   const built = load(stage);
-  if (built.source === 'v2') writeFileSync(pkgFile, `${JSON.stringify(toV1(built.manifest, built.pkg), null, 2)}\n`);
+  if (built.source === 'v2') {
+    rmSync(pkgFile, { force: true });
+    writeFileSync(pkgFile, `${JSON.stringify(toV1(built.manifest, built.pkg), null, 2)}\n`);
+  }
   const gates = check(stage, { built: true, functions, baseline });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];
-  const findings = [...gates.findings, ...installed, ...dependencies, ...nativeFindings(stage, target)]
+  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}, source.source), ...dependencies, ...nativeFindings(stage, target)]
     .filter((f) => f.severity !== 'todo');
 
   const name = `${gates.id}-${gates.version}-${target}`;
@@ -194,4 +210,11 @@ export function packagePlugin(src, { out, arch, epoch, meta = {}, functions, bas
   };
   writeFileSync(join(out, `${name}.provenance.json`), `${JSON.stringify(provenance, null, 2)}\n`);
   return { ok: provenance.gates.errors === 0, zip: zipPath, sha256, provenance };
+}
+
+/** preparePackage then sealPackage, in one process: for a developer's own plugin. */
+export function packagePlugin(src, options) {
+  const stage = mkdtempSync(join(tmpdir(), 'volumio-plugin-'));
+  preparePackage(src, stage, options);
+  return sealPackage(src, stage, options);
 }

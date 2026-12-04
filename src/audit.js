@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const BLOCKING = new Set(['high', 'critical']);
 
@@ -33,9 +36,18 @@ export function auditFindings(report, source) {
     });
 }
 
-/** Runs npm audit on an installed package folder. npm exits non-zero when it finds advisories: the JSON is what counts. */
+/**
+ * Runs npm audit on the lockfile of an installed package folder. npm exits non-zero when it finds
+ * advisories: the JSON is what counts. It runs in a folder of its own: an .npmrc the plugin ships
+ * could point npm at another registry, or another proxy.
+ */
 export function runAudit(dir, source) {
-  const run = spawnSync('npm', ['audit', '--omit=dev', '--json'], { cwd: dir, encoding: 'utf8' });
+  const clean = mkdtempSync(join(tmpdir(), 'volumio-audit-'));
+  for (const name of ['package.json', 'package-lock.json']) {
+    if (existsSync(join(dir, name))) copyFileSync(join(dir, name), join(clean, name));
+  }
+  const run = spawnSync('npm', ['audit', '--package-lock-only', '--omit=dev', '--json'], { cwd: clean, encoding: 'utf8' });
+  rmSync(clean, { recursive: true, force: true });
   let report;
   try {
     report = JSON.parse(run.stdout);
