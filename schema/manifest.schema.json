@@ -42,7 +42,7 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["armhf", "arm64", "amd64"] }
+      "items": { "enum": ["armhf", "amd64"] }
     },
     "hardware": {
       "description": "Hardware the plugin needs to start. The sandbox has none: for a plugin that declares it, not starting there is a warning, not an error",

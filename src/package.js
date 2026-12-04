@@ -10,7 +10,9 @@ import { toPackageJson } from './packageJson.js';
 import { NOT_SHIPPED } from './ships.js';
 import { severityFor } from './severity.js';
 
+// The machine the SDK runs on. An arm64 Mac is a host, never a target: no Volumio image runs arm64.
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
+const TARGETS = ['armhf', 'amd64'];
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
 const SDK_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -27,7 +29,7 @@ export function declaredArches(dir) {
   if (loaded.failure) throw new Error(loaded.failure.message);
   const arches = loaded.manifest.arch ?? [];
   if (!arches.length) throw new Error('The manifest declares no architecture');
-  const unknown = arches.filter((a) => !Object.values(ARCH).includes(a));
+  const unknown = arches.filter((a) => !TARGETS.includes(a));
   if (unknown.length) throw new Error(`Unsupported architecture: ${unknown.join(', ')}`);
   return arches;
 }

@@ -18,7 +18,6 @@ IMAGE=node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28
 case $arch in
   armhf) platform=linux/arm/v7 ;;
   amd64) platform=linux/amd64 ;;
-  arm64) platform=linux/arm64 ;;
   *) echo "Unsupported architecture: $arch" >&2; exit 2 ;;
 esac
 

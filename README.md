@@ -99,7 +99,7 @@ It runs one build per architecture the manifest declares (`volumio-plugin arch`)
 The sandbox job runs the plugin as root on its runner, so it gets no token and hands over only its result. The last job uses the build's files only when they match the sha256 a job read from them before the sandbox started, and keeps only G4 and G5 findings from the result, each on one line. So the sandbox job cannot change the package or its G1–G3 findings; a dishonest plugin can still fake its own G4/G5 result. npm audit reads only the lockfile, in a folder of its own, so an `.npmrc` the plugin ships cannot point it at another registry. Use `<artifact>-<arch>`: `-build` holds the package before the sandbox, and `-sandbox` holds the sandbox's raw result. A job that uploads to a store runs after the last one and is the only one with `id-token`. Run the same build locally with Docker:
 
 ```bash
-[REPORT_ONLY=true] scripts/build.sh <plugin-dir> <armhf|amd64|arm64> [out-dir]
+[REPORT_ONLY=true] scripts/build.sh <plugin-dir> <armhf|amd64> [out-dir]
 ```
 
 A repository with one plugin per top-level folder, like `volumio-plugins-sources-bookworm`, builds only the plugins a pull request changes: `scripts/changed-plugins.sh <base> <head>` prints them as a JSON array for a job matrix (`all` prints every plugin folder), and each one calls the workflow with its own `path` and `artifact`.
@@ -147,7 +147,7 @@ volumio-plugin sandbox <zip> [--json]
 
 The image is published only from `main`, by `.github/workflows/sandbox-image.yml`, and a digest is pinned in `src/sandbox.js` only when a run on `main` printed it. A new Volumio release therefore takes two pull requests: one changes the script, the next pins what `main` published. `scripts/sandbox-image.sh armhf|amd64` builds the same image locally, with about 15 GB free on Docker's disk.
 
-The zip runs in the sandbox of the architecture it was built for (`<id>-<version>-<arch>.zip`). There is none for arm64. armhf runs natively on 64-bit ARM Linux, GitHub's `ubuntu-24.04-arm` runners included, and amd64 on x86-64. Other computers emulate them: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does. A job that runs the sandbox on other people's plugins holds no secret and no `id-token`; packaging and attesting belong in another job.
+The zip runs in the sandbox of the architecture it was built for (`<id>-<version>-<arch>.zip`). armhf runs natively on 64-bit ARM Linux, GitHub's `ubuntu-24.04-arm` runners included, and amd64 on x86-64. Other computers emulate them: slowly, and systemd may not boot. An Apple Silicon Mac never runs 32-bit ARM code natively. The container is privileged, as systemd in Docker needs, so the plugin runs as root on Docker's host: run other people's plugins only on a machine you throw away, as CI does. A job that runs the sandbox on other people's plugins holds no secret and no `id-token`; packaging and attesting belong in another job.
 
 ## Releasing
 

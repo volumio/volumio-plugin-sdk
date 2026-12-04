@@ -49,7 +49,10 @@ test('arch --sandbox prints only the declared architectures that have a sandbox'
   const dir = join(mkdtempSync(join(tmpdir(), 'cli-test-')), 'plugin');
   initPlugin(dir, { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My radio', description: 'Plays my radio' });
   const file = join(dir, 'volumio-plugin.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), arch: ['armhf', 'amd64'] }));
+  assert.deepEqual(JSON.parse(cli(['arch', dir, '--sandbox']).stdout), ['armhf', 'amd64']);
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), arch: ['armhf', 'arm64'] }));
-  assert.deepEqual(JSON.parse(cli(['arch', dir]).stdout), ['armhf', 'arm64']);
-  assert.deepEqual(JSON.parse(cli(['arch', dir, '--sandbox']).stdout), ['armhf']);
+  const arm64 = cli(['arch', dir]);
+  assert.notEqual(arm64.status, 0);
+  assert.match(arm64.stderr, /Unsupported architecture: arm64/);
 });
