@@ -104,6 +104,14 @@ test('a package.json name with a hyphen is a schema error on id', () => {
   assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /id']);
 });
 
+test('an id published with a hyphen before the pattern stays valid; the rest of its manifest is still checked', () => {
+  for (const name of ['gpio-buttons', 'volumio-stream-watchdog']) {
+    const pkg = { ...legacyPackage, name, volumio_info: { ...legacyPackage.volumio_info, changelog: ['1.0.0'] } };
+    const schemaErrors = check(plugin({ ...required, 'package.json': pkg }), opts).findings.filter((f) => f.rule === 'G1.schema');
+    assert.deepEqual(schemaErrors.map((f) => `${f.severity} ${f.path}`), ['error /changelog'], name);
+  }
+});
+
 test('unreadable JSON is a finding, not a crash', () => {
   const dir = plugin({ ...required, 'volumio-plugin.json': '{ nope', 'package.json': { main: 'index.js' } });
   assert.deepEqual(rules(check(dir, opts)), ['error G1.json']);

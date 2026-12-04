@@ -41,7 +41,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
 
-`src/severity.js` is the one table of how strict each rule is. A rule the published plugins break today is a warning for every plugin until Volumio opens the gate on it, by removing it from that table. A secret and a manifest that breaks the schema are errors from the start.
+`src/severity.js` is the one table of how strict each rule is. A rule the published plugins break today is a warning for every plugin until Volumio opens the gate on it, by removing it from that table. A secret and a manifest that breaks the schema are errors from the start; the hyphen in the id of `gpio-buttons` and `volumio-stream-watchdog`, published before the id pattern, stays valid.
 
 ## Deploy to a device
 

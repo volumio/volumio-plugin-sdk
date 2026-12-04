@@ -42,9 +42,14 @@ const SCHEMA_FIXES = {
   '/id': 'Use 2-64 letters, digits and underscores; no hyphens, the crypter rejects them',
 };
 
+// Ids published with a hyphen before the id pattern existed. The id is the plugin's folder, its settings
+// and its key on every player: a new one would be a new plugin, so these stay valid as they are.
+const PUBLISHED_IDS = new Set(['gpio-buttons', 'volumio-stream-watchdog']);
+
 const schemaFindings = (manifest, todo) =>
   validateManifest(manifest)
     .filter((e) => !todo.includes(e.path.slice(1)))
+    .filter((e) => !(e.path === '/id' && PUBLISHED_IDS.has(manifest.id)))
     .map((e) => finding('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
 
 const ruleFindings = ({ manifest }, functions) => {
