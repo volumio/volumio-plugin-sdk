@@ -36,6 +36,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # Some hosts behind the armhf label cannot run 32-bit ARM code: this registers QEMU there.
+      - if: matrix.arch == 'armhf'
+        run: scripts/arm32.sh
       # The image build needs about 15 GB; the runner keeps about 14 GB free.
       - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       # The build reads downloaded content: the token comes only in the next step.
