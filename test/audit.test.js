@@ -16,16 +16,15 @@ const report = {
 };
 const brief = (findings) => findings.map((f) => `${f.severity} ${f.rule} ${f.message}`);
 
-test('high and critical vulnerabilities in production dependencies: errors with volumio-plugin.json, warnings without', () => {
-  assert.deepEqual(brief(auditFindings(report, 'manifest')), [
-    'error G2.audit minimist <0.2.4: critical (Prototype Pollution in minimist)',
-    'error G2.audit mkdirp 0.4.1 - 0.5.1: critical (through minimist)',
+test('high and critical vulnerabilities in production dependencies, at the severity G2.audit has', () => {
+  assert.deepEqual(brief(auditFindings(report)), [
+    'warning G2.audit minimist <0.2.4: critical (Prototype Pollution in minimist)',
+    'warning G2.audit mkdirp 0.4.1 - 0.5.1: critical (through minimist)',
   ]);
-  assert.deepEqual(auditFindings(report, 'package.json').map((f) => f.severity), ['warning', 'warning']);
 });
 
 test('the fix says whether a fixed version exists', () => {
-  const [minimist, mkdirp] = auditFindings(report, 'manifest');
+  const [minimist, mkdirp] = auditFindings(report);
   assert.match(minimist.fix, /npm audit fix/);
   assert.match(mkdirp.fix, /no fixed version/);
 });

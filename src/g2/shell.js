@@ -8,7 +8,7 @@ import { lineSudoStdin, SUDO_STDIN_FIX } from './sudo.js';
 // errexit holds from the first command on, and nothing turns it off.
 const SET_E = /^set\s+(?:-\S+\s+)*(-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/;
 const UNSET_E = /\bset\s+(?:\S+\s+)*(\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/;
-// The ShellCheck of Debian Bookworm, as in the build container: the baseline is recorded with it.
+// The ShellCheck of Debian Bookworm, as in the build container.
 export const SHELLCHECK_VERSION = '0.9.0';
 
 // ponytail: line heuristics, not a shell parser; parse with shfmt's parser if evasions keep showing up.
@@ -105,7 +105,7 @@ const aptFindings = (command, apt, file) => {
   const marks = [...command.matchAll(APT_MARK)].filter(([, sub]) => !sub.startsWith('show')).map(([, sub]) => refused(`apt-mark ${sub}`));
   return [...apts, ...dpkgs, ...marks, ...(APT_KEY.test(command) ? [refused('apt-key')] : [])];
 };
-// One finding per rule and line, messages joined: the baseline counts lines.
+// One finding per rule and line, messages joined.
 const onePerRule = (found) => [...found.reduce((byRule, f) => {
   const seen = byRule.get(f.rule);
   return byRule.set(f.rule, seen ? { ...seen, message: `${seen.message}; ${f.message}`, fix: `${seen.fix}; ${f.fix}` } : f);

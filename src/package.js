@@ -2,7 +2,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
@@ -123,9 +123,9 @@ const installDependencies = (stage, pkg) => {
 };
 
 // Read from the source: npm install writes a lockfile into the stage.
-const lockfileFindings = (src, pkg, source) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
+const lockfileFindings = (src, pkg) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
   rule: 'G3.lockfile',
-  severity: severityFor('G3.lockfile', source),
+  severity: severityFor('G3.lockfile'),
   file: 'package-lock.json',
   message: 'no package-lock.json: the dependencies are not reproducible',
   fix: 'Commit package-lock.json',
@@ -164,9 +164,9 @@ export function preparePackage(src, stage, { out }) {
  * @param {string} src plugin source folder, as committed
  * @param {string} stage the built plugin
  * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
- *   functions?: string[], baseline?: Record<string, Record<string, number>> }} options
+ *   functions?: string[] }} options
  */
-export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions, baseline }) {
+export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions }) {
   const pkgFile = join(stage, 'package.json');
   const source = load(src);
   // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
@@ -181,13 +181,11 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
     rmSync(pkgFile, { force: true });
     writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
-  // The baselines belong to the source folder, not to the temporary stage.
-  const gates = check(stage, { built: true, functions, baseline, folder: basename(resolve(src)) });
+  const gates = check(stage, { built: true, functions });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
-  const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];
-  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}, source.source), ...dependencies, ...nativeFindings(stage, target)]
-    .filter((f) => f.severity !== 'todo');
+  const dependencies = hasProdDeps(shipped) ? [...runAudit(stage), ...licenceFindings(stage)] : [];
+  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}), ...dependencies, ...nativeFindings(stage, target)];
 
   const name = `${gates.id}-${gates.version}-${target}`;
   mkdirSync(out, { recursive: true });

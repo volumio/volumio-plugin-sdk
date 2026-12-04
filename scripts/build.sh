@@ -9,8 +9,6 @@ if [ $# -lt 2 ]; then
   exit 2
 fi
 plugin=$(cd "$1" && pwd)
-# Mounted under its own name: the baselines belong to the folder a plugin was published from.
-name=$(basename "$plugin")
 arch=$2
 out=${3:-dist-plugin}
 sdk=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,15 +56,15 @@ SDK_SETUP='mkdir /tmp/sdk && tar -C /sdk --exclude=node_modules --exclude=.git -
 
 # 1. Builds the plugin: its npm scripts run here, and only here. The container ends with them.
 docker run --rm --platform "$platform" \
-  -v "$sdk:/sdk:ro" -v "$plugin:/plugins/$name:ro" -v "$stage:/stage" \
+  -v "$sdk:/sdk:ro" -v "$plugin:/plugin:ro" -v "$stage:/stage" \
   "$IMAGE" bash -euo pipefail -c "$SDK_SETUP
-    node /tmp/sdk/bin/volumio-plugin.js package /plugins/$name --prepare /stage" >&2
+    node /tmp/sdk/bin/volumio-plugin.js package /plugin --prepare /stage" >&2
 
 # 2. A fresh container runs the gates on what the build left, zips it and writes the provenance.
 docker run --rm --platform "$platform" \
-  -v "$sdk:/sdk:ro" -v "$plugin:/plugins/$name:ro" -v "$stage:/stage" -v "$(cd "$out" && pwd):/out" \
-  -e SOURCE_DATE_EPOCH -e PLUGIN_DIR="/plugins/$name" \
+  -v "$sdk:/sdk:ro" -v "$plugin:/plugin:ro" -v "$stage:/stage" -v "$(cd "$out" && pwd):/out" \
+  -e SOURCE_DATE_EPOCH \
   -e GITHUB_REPOSITORY -e GITHUB_SHA -e GITHUB_REF -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW_REF \
   "$IMAGE" bash -euo pipefail -c "bash /sdk/scripts/install-tools.sh
     $SDK_SETUP"'
-    node /tmp/sdk/bin/volumio-plugin.js package "$PLUGIN_DIR" --from /stage "$@"' _ "${package_args[@]}" | tee "$log"
+    node /tmp/sdk/bin/volumio-plugin.js package /plugin --from /stage "$@"' _ "${package_args[@]}" | tee "$log"

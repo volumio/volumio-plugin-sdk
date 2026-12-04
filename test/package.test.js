@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -192,9 +192,9 @@ test('the same source and epoch give the same bytes', () => {
 
 test('a gate error in the built package makes the build fail, findings in the provenance', () => {
   const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
-  const result = packagePlugin(plugin({ 'index.js': "console.log('x');" }), { ...options(out), baseline: {} });
+  const result = packagePlugin(plugin({ 'index.js': "process.on('uncaughtException', () => {});" }), options(out));
   assert.equal(result.ok, false);
-  assert.deepEqual(result.provenance.gates.findings.map((f) => f.rule), ['G2.js.console-log']);
+  assert.deepEqual(result.provenance.gates.findings.map((f) => f.rule), ['G2.js.global-handler']);
 });
 
 test('the gates see the files the build writes', () => {
@@ -203,7 +203,7 @@ test('the gates see the files the build writes', () => {
     'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'node gen.js' } },
     'gen.js': "require('fs').writeFileSync('client.pem', '-----BEGIN' + ' PRIVATE KEY-----\\n');",
   });
-  const result = packagePlugin(src, { ...options(out), baseline: {} });
+  const result = packagePlugin(src, options(out));
   assert.ok(result.provenance.gates.findings.some((f) => f.rule === 'G2.secret' && f.file === 'client.pem'));
 });
 
@@ -213,7 +213,7 @@ test('a generated package.json carries the version the build leaves in the manif
     'package.json': { main: 'index.js', scripts: { build: 'node bump.js' } },
     'bump.js': "const f = 'volumio-plugin.json'; const m = JSON.parse(require('fs').readFileSync(f)); m.version = '1.2.4'; require('fs').writeFileSync(f, JSON.stringify(m));",
   });
-  const result = packagePlugin(src, { ...options(out), baseline: {} });
+  const result = packagePlugin(src, options(out));
   const shipped = JSON.parse(spawnSync('unzip', ['-p', result.zip, 'package.json'], { encoding: 'utf8' }).stdout);
   assert.equal(shipped.version, '1.2.4');
   assert.equal(result.provenance.version, '1.2.4');
@@ -222,7 +222,7 @@ test('a generated package.json carries the version the build leaves in the manif
 test('a manifest without engines is a finding, not a crash', () => {
   const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
   const { engines, ...rest } = manifest;
-  const result = packagePlugin(plugin({ 'volumio-plugin.json': rest, 'package.json': { main: 'index.js' } }), { ...options(out), baseline: {} });
+  const result = packagePlugin(plugin({ 'volumio-plugin.json': rest, 'package.json': { main: 'index.js' } }), options(out));
   assert.equal(result.ok, false);
   assert.ok(result.provenance.gates.findings.some((f) => f.rule === 'G1.schema' && /engines/.test(f.message)));
 });
@@ -230,16 +230,14 @@ test('a manifest without engines is a finding, not a crash', () => {
 test('package --report-only reports gate errors without failing, but a build that cannot run still fails', () => {
   const cli = (dir, ...flags) => spawnSync(process.execPath, [new URL('../bin/volumio-plugin.js', import.meta.url).pathname, 'package', dir, '--out', mkdtempSync(join(tmpdir(), 'vpk-out-')), ...flags],
     { encoding: 'utf8', env: { ...process.env, SOURCE_DATE_EPOCH: '1700000000' } });
-  // A plugin outside the G1 baseline: example_plugin was published without a README.
-  const noReadme = plugin({ 'volumio-plugin.json': { ...manifest, id: 'new_plugin' } });
-  rmSync(join(noReadme, 'README.md'));
+  const badRange = plugin({ 'volumio-plugin.json': { ...manifest, id: 'new_plugin', engines: { ...manifest.engines, volumio: 'four' } } });
 
-  const strict = cli(noReadme);
+  const strict = cli(badRange);
   assert.equal(strict.status, 1);
-  assert.match(strict.stdout, /G1\.file\.readme/);
-  const report = cli(noReadme, '--report-only');
+  assert.match(strict.stdout, /G1\.engines/);
+  const report = cli(badRange, '--report-only');
   assert.equal(report.status, 0, report.stderr);
-  assert.match(report.stdout, /^✖ new_plugin: 1 error, no warnings\n[\s\S]*G1\.file\.readme[\s\S]*\.zip\nsha256 [0-9a-f]{64}\n$/);
+  assert.match(report.stdout, /^✖ new_plugin: 1 error, no warnings\n[\s\S]*G1\.engines[\s\S]*\.zip\nsha256 [0-9a-f]{64}\n$/);
 
   const broken = plugin({ 'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'exit 3' } } });
   const failed = cli(broken, '--report-only');
@@ -267,19 +265,6 @@ test('the lockfile gate reads the source: a lockfile the build wrote does not co
   assert.ok(provenance.gates.findings.some((f) => f.rule === 'G3.lockfile'));
 });
 
-test('package reads the baselines of the source folder, not of the folder it builds in', () => {
-  const inFolder = (name) => {
-    const dest = join(mkdtempSync(join(tmpdir(), 'vpk-parent-')), name);
-    renameSync(plugin({ 'index.js': "console.log('x');" }), dest);
-    return dest;
-  };
-  const baseline = { example_plugin: { 'G2.js.console-log|index.js': 1 } };
-  const own = packagePlugin(inFolder('example_plugin'), { ...options(mkdtempSync(join(tmpdir(), 'vpk-out-'))), baseline });
-  assert.deepEqual(own.provenance.gates.findings.map((f) => `${f.severity} ${f.rule}`), ['warning G2.js.console-log']);
-  const other = packagePlugin(inFolder('example_plugin_copy'), { ...options(mkdtempSync(join(tmpdir(), 'vpk-out-'))), baseline });
-  assert.deepEqual(other.provenance.gates.findings.map((f) => `${f.severity} ${f.rule}`), ['error G2.js.console-log']);
-});
-
 test('check and package report the same findings, apart from the rules each one says only it runs', () => {
   const key = (f) => `${f.severity} ${f.rule} ${f.file ?? f.path ?? ''}:${f.line ?? ''}`;
   const sources = [
@@ -288,10 +273,10 @@ test('check and package report the same findings, apart from the rules each one 
     plugin({ 'lib/key.js': "module.exports = 'AKIAABCDEFGHIJKLMNOP';\n", 'test/fixture.sh': 'npm install x\n' }),
   ];
   for (const src of sources) {
-    const checked = check(src, { functions: ['radio-paradise'], baseline: {} });
-    const built = packagePlugin(src, { ...options(mkdtempSync(join(tmpdir(), 'vpk-out-'))), baseline: {} }).provenance.gates.findings;
+    const checked = check(src, { functions: ['radio-paradise'] });
+    const built = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-')))).provenance.gates.findings;
     const runsOnly = (rules) => (f) => rules.some((r) => f.rule === r || f.rule.startsWith(`${r}.`));
-    const fromCheck = checked.findings.filter((f) => f.severity !== 'todo' && !runsOnly(SOURCE_ONLY)(f)).map(key).sort();
+    const fromCheck = checked.findings.filter((f) => !runsOnly(SOURCE_ONLY)(f)).map(key).sort();
     const fromPackage = built.filter((f) => !runsOnly(checked.notRun)(f)).map(key).sort();
     assert.ok(fromCheck.length > 0, src);
     assert.deepEqual(fromPackage, fromCheck, src);
