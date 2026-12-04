@@ -68,8 +68,17 @@ test('the plugin starts with the live log on, which is switched off again', asyn
       listing(action === 'enable')(undefined, fire);
     },
   });
-  assert.deepEqual(await startWithLog(device.socket, plugin, { restart: true, timeouts: fast, grace: 0 }), { started: true, log: 'info: my_radio: started\n' });
+  assert.deepEqual(await startWithLog(device.socket, plugin, { restart: true, timeouts: fast, grace: 0 }), { started: true, seconds: 0, log: 'info: my_radio: started\n' });
   assert.deepEqual(device.emitted.map(([event, data]) => data?.action ?? data?.data ?? event), ['true', 'disable', 'enable', 'false']);
+});
+
+test('the start is timed from the enable to the plugin listed active, in whole seconds', async () => {
+  const device = fakeDevice({
+    callMethod: ({ data }, fire) => data === 'true' && fire('LLogOpen', {}),
+    pluginManager: ({ action }, fire) => setTimeout(() => listing(action === 'enable')(undefined, fire), 600),
+  });
+  const { started, seconds } = await startWithLog(device.socket, plugin, { restart: false, timeouts: { ...fast, start: 2000 }, grace: 0 });
+  assert.deepEqual({ started, seconds }, { started: true, seconds: 1 });
 });
 
 test('a plugin whose onStart never resolves is reported as not started', async () => {
