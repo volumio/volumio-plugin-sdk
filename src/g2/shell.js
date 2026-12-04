@@ -38,7 +38,7 @@ const LINE_RULES = [
   // On the raw line: a quoted sudoers path is still written. uninstall.sh may remove the rule an older install.sh wrote.
   {
     rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, uninstallTest: /(>|\b(?:tee|cp|mv|install|ln)\b[^;&|]*)\s*["']?\/etc\/sudoers/,
-    message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead',
+    message: '{file} writes sudoers rules', fix: 'Run the command in install.sh, as a command volumio may already run with sudo, or through a systemd unit: https://developers.volumio.com/plugins/how-to/privileged-commands',
   },
 ];
 
