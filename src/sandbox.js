@@ -6,12 +6,12 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { load } from './check.js';
 import { install, installedPlugin, pluginLog, startWithLog, stopPlugin, uninstallPlugin } from './deploy.js';
-import { ACCOUNT_FILES, PLUGINS_JSON, accountChanges, canonical, dpkgWindows, g4, g4Uninstall, leaves, parseDiff, pluginsJsonChanges } from './g4.js';
+import { ACCOUNT_FILES, DPKG_HOOK, PLUGINS_JSON, accountChanges, canonical, g4, g4Uninstall, leaves, parseDiff, pluginsJsonChanges } from './g4.js';
 import { g5 } from './g5.js';
 import { packagePlugin } from './package.js';
 import { connect } from './socketio.js';
@@ -49,6 +49,14 @@ const SETTLE_MAX_MS = 2 * 60000;
 const LOG_LINES = 15;
 // dpkg's file lists as they were before the install, in a tmpfs that docker diff does not see.
 const DPKG_LISTS = '/run/sandbox-dpkg';
+// What each run of dpkg writes, listed by its own hook the moment it ends: what the plugin writes
+// after it is not on the list, however soon. The marker is a file: a clock reading does not compare
+// with a file's change time at this precision.
+const DPKG_WRITTEN = `${DPKG_LISTS}/written`;
+const DPKG_HOOK_LINES = [
+  `pre-invoke=touch ${DPKG_LISTS}/marker`,
+  `post-invoke=find / -xdev -cnewer ${DPKG_LISTS}/marker ! -type d >> ${DPKG_WRITTEN} 2> /dev/null; true`,
+];
 
 export const TIMEOUTS = {
   // systemd up and the backend answering: seconds natively, minutes under emulation.
@@ -187,10 +195,6 @@ const hashesOf = (name, paths) => (paths.length ? sums(sh(name, SUMS, [], paths.
 const imageHashesOf = (image, platform, paths) => (paths.length
   ? sums(run(['run', '--rm', '-i', '--platform', platform, '--entrypoint', 'sh', image, '-c', SUMS], { input: paths.join('\0') }).stdout)
   : {});
-// The ctime of each path, in seconds since the epoch: when it was last written, whatever its mtime says.
-const ctimesOf = (name, paths) => Object.fromEntries(lines(paths.length ? sh(name, 'xargs -0 -r stat -c "%Z %n" -- 2>/dev/null; true', [], paths.join('\0')) : '')
-  .map((l) => [l.slice(l.indexOf(' ') + 1), Number(l.slice(0, l.indexOf(' ')))]));
-
 // The network cut, set from the watcher, which shares the sandbox's network: new connections out,
 // DNS included, are dropped, as on a network that is gone; the socket to the backend, already
 // open, keeps working.
@@ -232,13 +236,13 @@ async function boot(image, platform, name, timeouts) {
 /** What G4 compares against: the sandbox before the install. */
 function snapshot(name, writes) {
   sh(name, `mkdir -p ${DPKG_LISTS} && cp /var/lib/dpkg/info/*.list ${DPKG_LISTS}/`);
+  sh(name, `mkdir -p ${dirname(DPKG_HOOK)} && printf '%s\\n' "$@" > ${DPKG_HOOK}`, DPKG_HOOK_LINES);
   return {
     packages: packagesOf(name),
     units: unitFilesOf(name),
     accounts: Object.fromEntries(ACCOUNT_FILES.map((f) => [f, cat(name, f)])),
     pluginsJson: cat(name, PLUGINS_JSON),
     alternatives: selectionsOf(name),
-    dpkgLogSize: Number(sh(name, 'stat -c %s /var/log/dpkg.log 2>/dev/null || echo 0').trim()),
     imageFolders: lines(sh(name, 'for p in "$@"; do [ -d "$p" ] && echo "$p"; done; true', writes)),
   };
 }
@@ -265,12 +269,10 @@ function observation(name, before, since, trafficLines, hashPaths) {
     : [];
 
   // A path written while dpkg ran is the package's: its maintainer scripts and triggers wrote it.
-  // ponytail: by the second; a write of the plugin's in the same second as dpkg counts as dpkg's.
-  const windows = dpkgRan ? dpkgWindows(sh(name, `tail -c +${before.dpkgLogSize + 1} /var/log/dpkg.log`), sh(name, 'date +%z').trim()) : [];
   const listed = new Set(packageFiles.map(canonical));
-  const written = leaves(changes).filter((c) => c.kind !== 'D' && !listed.has(c.path) && !c.path.startsWith('/data/plugins/')).map((c) => c.path);
-  const ctimes = windows.length ? ctimesOf(name, written) : {};
-  const dpkgWritten = written.filter((p) => windows.some(([start, end]) => ctimes[p] >= start && ctimes[p] <= end + 1));
+  const byDpkg = new Set(dpkgRan ? lines(sh(name, `cat ${DPKG_WRITTEN} 2> /dev/null; true`)).map(canonical) : []);
+  const dpkgWritten = leaves(changes).filter((c) => c.kind !== 'D' && !listed.has(c.path) && !c.path.startsWith('/data/plugins/') && byDpkg.has(c.path))
+    .map((c) => c.path);
 
   const selections = selectionsOf(name);
   const alternatives = [...selections].filter(([alternative, s]) => {
@@ -389,10 +391,17 @@ const unzipped = (zip) => {
 
 // A finding is the same in two runs when its rule and path, or its first line with numbers left out, are.
 const key = (f) => `${f.rule} ${f.path ?? f.message.split('\n')[0].replace(/\d+/g, '#')}`;
-/** The errors of the first run that the second shows too; warnings stay. */
+const folderOf = (f) => `${f.rule} ${dirname(f.path)}`;
+/**
+ * The errors of the first run that the second shows too; warnings stay. A name made at run time
+ * (mktemp, a timestamp, a pid) differs between the runs: an error with no match stands when the
+ * second run has an error with no match of the same rule in the same folder.
+ */
 export const confirmed = (first, second) => {
   const seen = new Set(second.map(key));
-  return first.filter((f) => f.severity !== 'error' || seen.has(key(f)));
+  const firstKeys = new Set(first.map(key));
+  const unmatched = new Set(second.filter((f) => f.severity === 'error' && f.path && !firstKeys.has(key(f))).map(folderOf));
+  return first.filter((f) => f.severity !== 'error' || seen.has(key(f)) || (f.path && unmatched.has(folderOf(f))));
 };
 
 /** @typedef {import('./g4.js').Observation & { faults?: import('./g5.js').Faults }} Baseline */

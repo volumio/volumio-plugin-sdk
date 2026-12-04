@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { g4, g4Uninstall, parseDiff, pluginsJsonChanges, accountChanges, dpkgWindows } from '../src/g4.js';
+import { g4, g4Uninstall, parseDiff, pluginsJsonChanges, accountChanges, DPKG_HOOK } from '../src/g4.js';
 
 const manifest = {
   id: 'hello', type: 'user_interface',
@@ -203,6 +203,12 @@ test('the updater, tool caches, Volumio\'s own hosts and apt\'s archives are not
   assert.deepEqual(rules(g4(manifest, run)), ['G4.write adds /var/tmp/x', 'G4.network contacts registry.npmjs.org']);
 });
 
+test('the private /var/tmp folders systemd makes for a unit are not the plugin\'s', () => {
+  const folder = '/var/tmp/systemd-private-9a3e6e8dfb214921a7f3c54e57fd76df-bluealsa.service-uMzmDf';
+  const run = { ...empty, changes: parseDiff(`C /var/tmp\nA ${folder}\nA ${folder}/tmp\nA /var/tmp/systemd-private-x`) };
+  assert.deepEqual(rules(g4(manifest, run)), ['G4.write adds /var/tmp/systemd-private-x']);
+});
+
 test('pluginsJsonChanges lists the entries added, changed or removed', () => {
   const before = { music_service: { mpd: { enabled: { value: true } }, gone: {} }, user_interface: {} };
   const after = { music_service: { mpd: { enabled: { value: false } } }, user_interface: { hello: { enabled: { value: true } } } };
@@ -218,15 +224,8 @@ test('accountChanges compares entries by their first field', () => {
   assert.deepEqual(accountChanges('/etc/shadow', '', 'mpd2:!:20000::::::\n').added, [{ name: 'mpd2' }]);
 });
 
-test('dpkgWindows reads the runs of dpkg from its log, in seconds since the epoch', () => {
-  const log = [
-    '2026-12-02 10:00:01 startup archives unpack', '2026-12-02 10:00:02 install jq:armhf <none> 1.6',
-    '2026-12-02 10:00:04 status installed jq:armhf 1.6', '2026-12-02 10:05:00 startup packages configure',
-    '2026-12-02 10:05:03 status installed avahi-daemon:armhf 0.8',
-  ].join('\n');
-  const t = (s) => Date.parse(`2026-12-02T${s}Z`) / 1000;
-  assert.deepEqual(dpkgWindows(log, '+0000'), [[t('10:00:01'), t('10:00:04')], [t('10:05:00'), t('10:05:03')]]);
-  assert.deepEqual(dpkgWindows(log, '+0100')[0], [t('09:00:01'), t('09:00:04')]);
+test('the sandbox\'s dpkg hook is not the plugin\'s', () => {
+  assert.deepEqual(g4(manifest, { ...empty, changes: parseDiff(`C /etc\nC /etc/dpkg\nC /etc/dpkg/dpkg.cfg.d\nA ${DPKG_HOOK}`) }), []);
 });
 
 test('uninstall must take away the files and units the install added; packages stay', () => {
@@ -252,6 +251,13 @@ test('uninstall findings come in path order, whatever order docker diff lists th
     return rules(g4Uninstall(manifest, { ...empty, changes }, { changes }));
   };
   assert.deepEqual(judge([...lines].reverse()), judge(lines));
+});
+
+test('an uninstall may leave what the plugin added to the user\'s storage, /data/INTERNAL', () => {
+  const changes = parseDiff('C /data\nC /data/INTERNAL\nA /data/INTERNAL/NowPlayingPlugin\nA /data/INTERNAL/NowPlayingPlugin/Fonts\nA /data/now_playing_cache');
+  const declared = { ...manifest, system: { ...manifest.system, writes: ['/data/INTERNAL/NowPlayingPlugin', '/data/now_playing_cache'] } };
+  assert.deepEqual(g4(declared, { ...empty, changes }), []);
+  assert.deepEqual(rules(g4Uninstall(declared, { ...empty, changes }, { changes })), ['G4.uninstall leaves /data/now_playing_cache']);
 });
 
 test('the category folders Volumio keeps after an uninstall are not the plugin\'s', () => {

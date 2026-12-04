@@ -74,6 +74,13 @@ test('a finding counts only when a second run shows it too; warnings stay', () =
   assert.deepEqual(confirmed(first, second).map((f) => f.rule), ['G4.write', 'G5.stop', 'G4.start']);
 });
 
+test('an error whose name changes from run to run stands when the second run has one like it in the same folder', () => {
+  const write = (path) => ({ rule: 'G4.write', severity: 'error', message: `adds ${path}`, path });
+  const first = [write('/etc/cron.d/job-4f2a'), write('/etc/x'), write('/opt/once-1')];
+  const second = [write('/etc/cron.d/job-91c7'), write('/etc/x'), write('/var/other-2')];
+  assert.deepEqual(confirmed(first, second).map((f) => f.path), ['/etc/cron.d/job-4f2a', '/etc/x']);
+});
+
 test('a package without install.sh is refused before any container starts', async (t) => {
   assert.deepEqual(rules(await sandbox(pkg(t, null))), ['G4.install install.sh is missing: Volumio refuses the install']);
 });
@@ -122,6 +129,24 @@ test('a plugin whose onStart waits on the network does not start with the networ
   // On failure, say what the run saw: the faults and the hosts, to tell a cut that did not hold from a plugin that got through.
   assert.ok(rules(result).includes('G5.offline with the network cut it did not start within 30 s'),
     JSON.stringify({ findings: rules(result), faults: result.faults, hosts: result.observation?.hosts, runs: result.runs }));
+});
+
+test('what dpkg writes is the package\'s; what the plugin writes the moment dpkg ends is the plugin\'s', { skip }, async (t) => {
+  const result = await sandbox(pkg(t, [
+    'set -eu',
+    'mkdir -p /tmp/hookproof/DEBIAN',
+    "printf 'Package: hookproof\\nVersion: 1\\nArchitecture: all\\nMaintainer: t <t@t>\\nDescription: t\\n' > /tmp/hookproof/DEBIAN/control",
+    "printf '#!/bin/sh\\necho x > /etc/hookproof.conf\\n' > /tmp/hookproof/DEBIAN/postinst",
+    'chmod 755 /tmp/hookproof/DEBIAN/postinst',
+    'dpkg-deb -b /tmp/hookproof /tmp/hookproof.deb > /dev/null',
+    'dpkg -i /tmp/hookproof.deb > /dev/null',
+    'touch /etc/written-after-dpkg',
+  ].join('\n')), { baseline });
+  assert.deepEqual(rules(result), [
+    'G4.apt installs the package hookproof',
+    'G4.write /etc/written-after-dpkg',
+    'G4.uninstall /etc/written-after-dpkg',
+  ]);
 });
 
 test('a failing install.sh fails the install', { skip }, async (t) => {

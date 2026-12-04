@@ -12,7 +12,7 @@
  *   autoPackages?: string[],               of those, the ones apt marks automatic: dependencies
  *   removed?: string[],                    packages that shipped and are gone
  *   packageFiles: string[],                files of the new and upgraded packages, and the old files of the upgraded and removed ones
- *   dpkgWritten?: string[],                changed paths whose ctime falls inside a run of dpkg
+ *   dpkgWritten?: string[],                changed paths written while dpkg ran, as its hook (DPKG_HOOK) listed them
  *   imageFolders?: string[],               declared writes that were folders of the image before the install
  *   shippedUnits?: string[],               unit files on the system before the install
  *   hashes?: Record<string, string|null>,  sha256 of each file the baseline changed; null where its two runs differ
@@ -28,6 +28,8 @@ const UNIT_DIRS = ['/etc/systemd/system', '/usr/lib/systemd/system'];
 // A unit file, its link in *.wants or *.requires, or a drop-in folder (mpd.service.d) that changes it.
 const UNIT = /^(.+\.(service|socket|timer|mount|automount|swap|path|target|slice|scope|device))(\.d)?$/;
 export const PLUGINS_JSON = '/data/configuration/plugins.json';
+// The sandbox's dpkg hook (sandbox.js): it lists what each run of dpkg writes.
+export const DPKG_HOOK = '/etc/dpkg/dpkg.cfg.d/volumio-sandbox';
 // Paths that change on every install whatever the plugin is; apt's own state is judged by G4.apt.
 // ponytail: fixed list, grown from the calibration runs; the baseline run removes the rest of the
 // backend's own noise, except what it writes at random times (the updater, telemetry).
@@ -39,7 +41,12 @@ const ALWAYS = ['/tmp', '/run', '/var/log', '/data/temp', '/data/telemetry',
   // PulseAudio's client state, written by whatever uses libpulse as root.
   '/root/.config/pulse',
   // The x86 image shows the web UI in a kiosk browser, whose profile changes at random times.
-  '/data/volumiokiosk'];
+  '/data/volumiokiosk',
+  DPKG_HOOK];
+// The /var/tmp folder systemd makes for a unit with PrivateTmp, named anew at each boot: the unit is judged by G4.service.
+const PRIVATE_TMP = /^\/var\/tmp\/systemd-private-[0-9a-f]{32}-[^/]+-[A-Za-z0-9]{6}(\/|$)/;
+// The user's storage, shared on the network as Internal Storage: what a plugin adds there is the user's to keep.
+const USER_STORAGE = '/data/INTERNAL';
 export const ACCOUNT_FILES = ['passwd', 'shadow', 'group', 'gshadow'].map((f) => `/etc/${f}`);
 // Judged by their entries, not as files: the account files with their backups and lock, the
 // alternatives, and plugins.json.
@@ -111,25 +118,6 @@ export function pluginsJsonChanges(before, after) {
   return [...new Set([...keys(before), ...keys(after)])].filter((k) => entry(before, k) !== entry(after, k));
 }
 
-/**
- * The runs of dpkg in its log: from each "startup" line to the last line before the next one.
- * @param {string} log     /var/log/dpkg.log, local time
- * @param {string} offset  the sandbox's UTC offset, as `date +%z` prints it (+0100)
- * @returns {[number, number][]} [start, end] in seconds since the epoch
- */
-export function dpkgWindows(log, offset) {
-  const iso = `${offset.slice(0, 3)}:${offset.slice(3)}`;
-  const windows = [];
-  for (const line of log.split('\n')) {
-    const m = line.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (\S+)/);
-    if (!m) continue;
-    const at = Date.parse(`${m[1]}T${m[2]}${iso}`) / 1000;
-    if (m[3] === 'startup') windows.push([at, at]);
-    else if (windows.length) windows.at(-1)[1] = at;
-  }
-  return windows;
-}
-
 const ownFolders = (manifest) => [`/data/plugins/${manifest.type}/${manifest.id}`, `/data/configuration/${manifest.type}/${manifest.id}`];
 const finding = (rule, message, fix, path) => ({ rule, severity: 'error', message, fix, ...(path && { path }) });
 
@@ -155,7 +143,7 @@ function pluginChanges(manifest, run, baseline) {
   const fromBaseline = baseline ? leaves(baseline.changes) : [];
   const sameAsBaseline = (c) => fromBaseline.some((b) => b.path === c.path && b.kind === c.kind) &&
     (baseline.hashes?.[c.path] == null || baseline.hashes[c.path] === run.hashes?.[c.path]);
-  const notThePlugins = (c) => underAny(c.path, [...ALWAYS, ...BY_ENTRY]) || links.includes(c.path) || packageFiles.includes(c.path) ||
+  const notThePlugins = (c) => underAny(c.path, [...ALWAYS, ...BY_ENTRY]) || PRIVATE_TMP.test(c.path) || links.includes(c.path) || packageFiles.includes(c.path) ||
     packageUnits.includes(unitOf(c.path)) || (c.kind !== 'D' && (dpkgWritten.includes(c.path) || (aampp && c.path === '/etc/asound.conf')));
   return leaves(run.changes).filter((c) => !sameAsBaseline(c) && !notThePlugins(c));
 }
@@ -236,7 +224,7 @@ const LEFT = { A: '', C: ' changed', D: ' deleted' };
 /**
  * G4.uninstall: the files and units the install added or changed that are still there after Volumio
  * uninstalled the plugin. Volumio removes the plugin's own folders itself. Packages stay: another
- * plugin may need the same one.
+ * plugin may need the same one. What it added to the user's storage, /data/INTERNAL, may stay.
  * @param {Observation} run  the sandbox with the plugin installed, as g4() judged it
  * @param {{ changes: Change[], error?: string }} after  docker diff after the uninstall, less files
  *   back to their content in the image
@@ -247,7 +235,8 @@ export function g4Uninstall(manifest, run, after, { baseline } = {}) {
   const left = leaves(after.changes).map((c) => `${c.kind} ${c.path}`);
   // Volumio keeps the category folders (/data/plugins/<type>) the install created on the way.
   const volumios = (c) => underAny(c.path, own) || (c.kind === 'A' && own.some((root) => under(root, c.path)));
-  const kept = pluginChanges(manifest, run, baseline).filter((c) => !volumios(c) && left.includes(`${c.kind} ${c.path}`));
+  const usersToKeep = (c) => c.kind === 'A' && under(c.path, USER_STORAGE);
+  const kept = pluginChanges(manifest, run, baseline).filter((c) => !volumios(c) && !usersToKeep(c) && left.includes(`${c.kind} ${c.path}`));
   // docker diff lists changes in no fixed order: sort, so two runs report alike.
   return topmost(kept).sort((a, b) => a.path.localeCompare(b.path)).map((c) => finding('G4.uninstall', `leaves ${c.path}${LEFT[c.kind]}`, 'Remove it, or put it back, in uninstall.sh', c.path));
 }
