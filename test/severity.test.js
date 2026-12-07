@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { severityFor } from '../src/severity.js';
 
 test('every rule is an error unless the table says otherwise', () => {
-  for (const rule of ['G1.schema', 'G1.json', 'G1.engines', 'G2.secret', 'G2.secret.jwt', 'G2.js.global-handler', 'G3.native-arch', 'G4.write']) {
+  for (const rule of ['G1.schema', 'G1.json', 'G1.engines', 'G2.secret', 'G2.secret.jwt', 'G2.js.global-handler', 'G3.native-arch', 'G4.install']) {
     assert.equal(severityFor(rule), 'error', rule);
   }
 });
