@@ -6,10 +6,13 @@ import { join, relative, resolve } from 'node:path';
 import { check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
-import { toV1 } from './fromV1.js';
+import { toPackageJson } from './packageJson.js';
 import { NOT_SHIPPED } from './ships.js';
+import { severityFor } from './severity.js';
 
+// The machine the SDK runs on. An arm64 Mac is a host, never a target: no Volumio image runs arm64.
 const ARCH = { arm: 'armhf', x64: 'amd64', arm64: 'arm64' };
+const TARGETS = ['armhf', 'amd64'];
 const ELF_MACHINE = { 40: 'armhf', 62: 'amd64', 183: 'arm64' };
 const SDK_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -26,7 +29,7 @@ export function declaredArches(dir) {
   if (loaded.failure) throw new Error(loaded.failure.message);
   const arches = loaded.manifest.arch ?? [];
   if (!arches.length) throw new Error('The manifest declares no architecture');
-  const unknown = arches.filter((a) => !Object.values(ARCH).includes(a));
+  const unknown = arches.filter((a) => !TARGETS.includes(a));
   if (unknown.length) throw new Error(`Unsupported architecture: ${unknown.join(', ')}`);
   return arches;
 }
@@ -90,7 +93,7 @@ export function nativeFindings(dir, arch) {
     .filter(({ file, found }) => found !== arch && (loadedFirst(file) || !covered.has(owner(file))))
     .map(({ file, found }) => ({
       rule: 'G3.native-arch',
-      severity: 'error',
+      severity: severityFor('G3.native-arch'),
       file,
       message: `native module built for ${found ?? 'an unknown architecture'}, not ${arch}`,
       fix: 'Build inside the target architecture container, as the Volumio workflow does',
@@ -122,9 +125,9 @@ const installDependencies = (stage, pkg) => {
 };
 
 // Read from the source: npm install writes a lockfile into the stage.
-const lockfileFindings = (src, pkg, source) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
+const lockfileFindings = (src, pkg) => (!needsInstall(pkg) || existsSync(join(src, 'package-lock.json')) ? [] : [{
   rule: 'G3.lockfile',
-  severity: source === 'v1' ? 'warning' : 'error',
+  severity: severityFor('G3.lockfile'),
   file: 'package-lock.json',
   message: 'no package-lock.json: the dependencies are not reproducible',
   fix: 'Commit package-lock.json',
@@ -163,9 +166,9 @@ export function preparePackage(src, stage, { out }) {
  * @param {string} src plugin source folder, as committed
  * @param {string} stage the built plugin
  * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
- *   functions?: string[], baseline?: Record<string, Record<string, number>> }} options
+ *   functions?: string[] }} options
  */
-export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions, baseline }) {
+export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions }) {
   const pkgFile = join(stage, 'package.json');
   const source = load(src);
   // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
@@ -173,19 +176,18 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
   const host = archOf(process.arch);
   const declared = source.manifest?.arch ?? [];
   const target = arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
-  // Volumio reads package.json: a v2 plugin's is generated from volumio-plugin.json as the build left it.
+  // Volumio reads package.json: with volumio-plugin.json, it is generated from volumio-plugin.json as the build left it.
   // Removed first: a link left by the build would carry the write outside the stage.
   const built = load(stage);
-  if (built.source === 'v2') {
+  if (built.source === 'manifest') {
     rmSync(pkgFile, { force: true });
-    writeFileSync(pkgFile, `${JSON.stringify(toV1(built.manifest, built.pkg), null, 2)}\n`);
+    writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
-  const gates = check(stage, { built: true, functions, baseline });
+  const gates = check(stage, { built: true, functions });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
-  const dependencies = hasProdDeps(shipped) ? [...runAudit(stage, gates.source), ...licenceFindings(stage, gates.source)] : [];
-  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}, source.source), ...dependencies, ...nativeFindings(stage, target)]
-    .filter((f) => f.severity !== 'todo');
+  const dependencies = hasProdDeps(shipped) ? [...runAudit(stage), ...licenceFindings(stage)] : [];
+  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}), ...dependencies, ...nativeFindings(stage, target)];
 
   const name = `${gates.id}-${gates.version}-${target}`;
   mkdirSync(out, { recursive: true });

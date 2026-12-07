@@ -126,7 +126,7 @@ export async function reboot(socket, host, plugin, { connectTo = connect, timeou
 
 /**
  * Starts the plugin, or stops and starts it again, with the device's live log on.
- * @returns {Promise<{ started: boolean, log: string }>}
+ * @returns {Promise<{ started: boolean, seconds?: number, log: string }>} seconds: from the enable to the plugin listed active
  */
 export async function startWithLog(socket, plugin, { restart, timeouts = TIMEOUTS, grace = LOG_GRACE_MS }) {
   const lines = [];
@@ -137,10 +137,12 @@ export async function startWithLog(socket, plugin, { restart, timeouts = TIMEOUT
   try {
     if (restart) await ask(socket, ['pluginManager', { action: 'disable', ...target }], ['pushInstalledPlugins', (l) => !listed(l, plugin)?.active]);
     // The backend answers only when onStart resolves: a plugin that fails to start times out here.
+    const began = Date.now();
     const started = await ask(socket, ['pluginManager', { action: 'enable', ...target }], ['pushInstalledPlugins', (l) => listed(l, plugin)?.active, timeouts.start])
       .then(() => true, () => false);
+    const seconds = Math.round((Date.now() - began) / 1000);
     await sleep(grace);
-    return { started, log: lines.join('') };
+    return { started, ...(started && { seconds }), log: lines.join('') };
   } finally {
     socket.off('LLogProgress', collect);
     socket.emit('callMethod', { ...LIVE_LOG, data: 'false' });

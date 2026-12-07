@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync, statSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { shellDir } from '../src/g2/shell.js';
 
 const hasShellcheck = !spawnSync('shellcheck', ['--version']).error;
@@ -28,18 +27,3 @@ test('ShellCheck reads install.sh as dash, whatever the shebang says', { skip: !
   assert.deepEqual(shellDir(dir).map((f) => `${f.rule}:${f.line}`), ['G2.shellcheck.SC3010:3']);
 });
 
-test('the baseline is not rewritten without the pinned ShellCheck', () => {
-  const bin = mkdtempSync(join(tmpdir(), 'g2bin-'));
-  writeFileSync(join(bin, 'shellcheck'), '#!/bin/sh\necho "version: 0.7.0"\n');
-  chmodSync(join(bin, 'shellcheck'), 0o755);
-  const registry = fileURLToPath(new URL('../registry/g2-baseline.json', import.meta.url));
-  const before = statSync(registry).mtimeMs;
-  const script = fileURLToPath(new URL('../scripts/g2-baseline.js', import.meta.url));
-  // No ShellCheck at all (an empty PATH), then the wrong version.
-  for (const path of [mkdtempSync(join(tmpdir(), 'g2empty-')), `${bin}:${dirname(process.execPath)}`]) {
-    const run = spawnSync(process.execPath, [script, mkdtempSync(join(tmpdir(), 'g2root-'))], { encoding: 'utf8', env: { PATH: path } });
-    assert.equal(run.status, 1);
-    assert.match(run.stderr, /ShellCheck/);
-  }
-  assert.equal(statSync(registry).mtimeMs, before);
-});

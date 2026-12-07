@@ -7,11 +7,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { check, load } from '../src/check.js';
 import { deploy, followLog, pluginLog } from '../src/deploy.js';
-import { gitleaksVersion } from '../src/g2/secrets.js';
-import { shellcheckVersion } from '../src/g2/shell.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
 import { SANDBOX_ARCHES, comparedByPath, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
+import { toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
@@ -36,12 +35,12 @@ const print = (result) => {
   return [head, ...lines].join('\n') + '\n';
 };
 
-// ShellCheck and gitleaks are optional on a laptop: say so, or a pass looks like they ran.
-const notRunHere = () => {
-  const missing = [['ShellCheck', shellcheckVersion()], ['gitleaks', gitleaksVersion()]].filter(([, version]) => !version).map(([name]) => name);
-  if (!missing.length) return '';
-  const one = missing.length === 1;
-  return `Not checked here: ${missing.join(' and ')} ${one ? 'is' : 'are'} not installed. The Volumio build runs ${one ? 'it' : 'them'}\n`;
+// ShellCheck and gitleaks are optional on a laptop, and another version finds other things: say so, or a pass looks like the build's.
+const notRunHere = (gaps) => (gaps.length ? `Not checked here as the Volumio build does: ${gaps.join('; ')}\n` : '');
+// The rules package runs on the built package: a pass of check alone is not a pass of the build.
+const notRunByCheck = (results) => {
+  const rules = [...new Set(results.flatMap((r) => r.notRun ?? []))];
+  return rules.length ? `Not run by check: ${rules.join(', ')}. volumio-plugin package runs them on the built package\n` : '';
 };
 
 // Strict: an unknown option, or an option whose value looks like another option, is a usage error.
@@ -103,8 +102,9 @@ const commands = {
   },
   check(args) {
     const { values, positionals: dirs } = parse(args, { built: { type: 'boolean' }, json: { type: 'boolean' } });
-    const results = (dirs.length ? dirs : ['.']).map((dir) => check(dir, { built: values.built }));
-    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map(print).join('') + notRunHere());
+    const gaps = toolGaps();
+    const results = (dirs.length ? dirs : ['.']).map((dir) => ({ ...check(dir, { built: values.built }), toolGaps: gaps }));
+    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map(print).join('') + notRunByCheck(results) + notRunHere(gaps));
     return results.some((r) => r.findings.some((f) => f.severity === 'error')) ? 1 : 0;
   },
   // --prepare <stage> only builds the plugin into stage; --from <stage> only gates and zips it. The
@@ -125,7 +125,7 @@ const commands = {
     process.stdout.write(print({ id: result.provenance.id, findings: result.provenance.gates.findings }));
     process.stdout.write(`${result.zip}\nsha256 ${result.sha256}\n`);
     // stdout carries only the findings, the zip and its sha256.
-    process.stderr.write(notRunHere());
+    process.stderr.write(notRunHere(toolGaps()));
     // --report-only: gate errors are reported, not fatal; a build that cannot run still exits 1.
     return result.ok || values['report-only'] ? 0 : 1;
   },
@@ -180,7 +180,7 @@ const commands = {
     process.stderr.write(`Recording what Volumio itself does on ${arch}, with the hello example\n`);
     const baseline = await sandboxBaseline({ arch });
     const byPath = comparedByPath(baseline);
-    if (byPath.length) process.stderr.write(`Compared by path only, the two baseline runs wrote them differently:\n  ${byPath.join('\n  ')}\n`);
+    if (byPath.length) process.stderr.write(`Compared by path only, Volumio writes them differently on each install:\n  ${byPath.join('\n  ')}\n`);
     process.stderr.write(`Installing and starting ${zip}\n`);
     const result = await sandbox(zip, { arch, baseline });
     // The author does not choose these: the archive of the day does.

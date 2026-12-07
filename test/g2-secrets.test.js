@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GITLEAKS_VERSION, secretFindings } from '../src/g2/secrets.js';
@@ -82,22 +81,9 @@ test('a line both scanners flag is one finding', { skip: !hasGitleaks && 'gitlea
   assert.deepEqual(secretFindings(dir).map((f) => `${f.rule}:${f.line}`), ['G2.secret:1']);
 });
 
-test('the build container installs the gitleaks version the baseline is recorded with', () => {
+test('the build container installs the gitleaks version the SDK pins', () => {
   const tools = readFileSync(new URL('../scripts/install-tools.sh', import.meta.url), 'utf8');
   assert.match(tools, new RegExp(`^GITLEAKS_VERSION=${GITLEAKS_VERSION.replace(/\./g, '\\.')}$`, 'm'));
-});
-
-test('the baseline is not rewritten without the pinned gitleaks', () => {
-  const bin = mkdtempSync(join(tmpdir(), 'g2bin-'));
-  writeFileSync(join(bin, 'shellcheck'), '#!/bin/sh\necho "version: 0.9.0"\n');
-  chmodSync(join(bin, 'shellcheck'), 0o755);
-  const registry = fileURLToPath(new URL('../registry/g2-baseline.json', import.meta.url));
-  const before = readFileSync(registry, 'utf8');
-  const script = fileURLToPath(new URL('../scripts/g2-baseline.js', import.meta.url));
-  const run = spawnSync(process.execPath, [script, mkdtempSync(join(tmpdir(), 'g2root-'))], { encoding: 'utf8', env: { PATH: bin } });
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /gitleaks/);
-  assert.equal(readFileSync(registry, 'utf8'), before);
 });
 
 test('secrets are looked for in what ships: a test folder at the top is not in the package', () => {

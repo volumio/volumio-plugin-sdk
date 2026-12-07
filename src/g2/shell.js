@@ -1,11 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, openSync, readFileSync, readSync, closeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { severityFor } from '../severity.js';
+import { scannedFiles } from '../ships.js';
+import { lineSudoStdin, SUDO_STDIN_FIX } from './sudo.js';
 
 // errexit holds from the first command on, and nothing turns it off.
 const SET_E = /^set\s+(?:-\S+\s+)*(-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/;
 const UNSET_E = /\bset\s+(?:\S+\s+)*(\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/;
-// The ShellCheck of Debian Bookworm, as in the build container: the baseline is recorded with it.
+// The ShellCheck of Debian Bookworm, as in the build container.
 export const SHELLCHECK_VERSION = '0.9.0';
 
 // ponytail: line heuristics, not a shell parser; parse with shfmt's parser if evasions keep showing up.
@@ -40,6 +43,7 @@ const LINE_RULES = [
     rule: 'G2.shell.sudoers', raw: true, test: /\/etc\/sudoers/, uninstallTest: /(>|\b(?:tee|cp|mv|install|ln)\b[^;&|]*)\s*["']?\/etc\/sudoers/,
     message: '{file} writes sudoers rules', fix: 'Ask for the capability you need instead',
   },
+  { rule: 'G2.shell.sudo-stdin', test: { test: lineSudoStdin }, message: '{file} gives sudo a password on stdin', fix: SUDO_STDIN_FIX },
 ];
 
 // The system's package tools, allow-listed: install.sh may update APT and install the packages system.apt declares,
@@ -101,7 +105,7 @@ const aptFindings = (command, apt, file) => {
   const marks = [...command.matchAll(APT_MARK)].filter(([, sub]) => !sub.startsWith('show')).map(([, sub]) => refused(`apt-mark ${sub}`));
   return [...apts, ...dpkgs, ...marks, ...(APT_KEY.test(command) ? [refused('apt-key')] : [])];
 };
-// One finding per rule and line, messages joined: the baseline counts lines.
+// One finding per rule and line, messages joined.
 const onePerRule = (found) => [...found.reduce((byRule, f) => {
   const seen = byRule.get(f.rule);
   return byRule.set(f.rule, seen ? { ...seen, message: `${seen.message}; ${f.message}`, fix: `${seen.fix}; ${f.fix}` } : f);
@@ -223,18 +227,24 @@ const setEFindings = (code, file) => {
 // The commands a line runs: a print command's text is left out, its command substitutions kept.
 const commandsOf = (command) => (command.match(PIECES) ?? []).map((p) => (PRINTS.test(p) ? (p.match(SUBSTITUTION) ?? []).join(' ') : p)).join(' ');
 
+// The two scripts Volumio runs with sh at install and uninstall.
+const RUN_BY_VOLUMIO = ['install.sh', 'uninstall.sh'];
+// What any other shell script that ships is checked for: what it can do to the device, not how it is written.
+const SECURITY = new Set(['G2.shell.package-manager', 'G2.shell.sudoers', 'G2.shell.download', 'G2.shell.sudo-stdin']);
+
 /**
- * G2 rules on the text of install.sh or uninstall.sh.
+ * G2 rules on the text of a shell script: all of them on install.sh and uninstall.sh, the security ones on any other.
  * @param {string} script
- * @param {string} file install.sh or uninstall.sh
+ * @param {string} file its path in the plugin
  * @param {string[]} [apt] the packages the manifest declares in system.apt
  */
 export function shellFindings(script, file, apt = []) {
   const lines = script.split('\n');
   const code = lines.map(codeOf);
   const install = file !== 'uninstall.sh';
-  const rules = LINE_RULES.filter((r) => install || !r.installOnly);
-  const finding = (rule, { line, message, fix }) => ({ rule, severity: 'error', file, line, message: message.replace('{file}', file), fix });
+  const helper = !RUN_BY_VOLUMIO.includes(file);
+  const rules = LINE_RULES.filter((r) => (install || !r.installOnly) && (!helper || SECURITY.has(r.rule)));
+  const finding = (rule, { line, message, fix }) => ({ rule, severity: severityFor(rule), file, line, message: message.replace('{file}', file), fix });
   const byLine = (rule, found) => found.map((f) => finding(rule, f));
   const perLine = lines.map((text, i) => [
     ...rules.filter((r) => ((!install && r.uninstallTest) || r.test).test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
@@ -242,7 +252,7 @@ export function shellFindings(script, file, apt = []) {
     ...(APT_ON.test(code[i]) ? byLine('G2.shell.package-manager', aptFindings(commandsOf(continued(code, i)), apt, file).map((f) => ({ ...f, line: i + 1 }))) : []),
   ]);
   for (const f of byLine('G2.shell.download', downloadFindings(lines, code))) perLine[f.line - 1].push(f);
-  const setE = install ? byLine('G2.shell.set-e', setEFindings(code, file)) : [];
+  const setE = file === 'install.sh' ? byLine('G2.shell.set-e', setEFindings(code, file)) : [];
   return [...setE, ...perLine.flatMap(onePerRule)];
 }
 
@@ -260,7 +270,7 @@ const shellcheck = (script, file) => {
   if (run.error || !run.stdout) return [];
   return JSON.parse(run.stdout).comments.map((c) => ({
     rule: `G2.shellcheck.SC${c.code}`,
-    severity: 'error',
+    severity: severityFor(`G2.shellcheck.SC${c.code}`),
     file,
     line: c.line,
     message: c.message,
@@ -268,14 +278,31 @@ const shellcheck = (script, file) => {
   }));
 };
 
+// A shell script by its name or its shebang.
+const SHELL_NAME = /\.(sh|bash)$/;
+const SHELL_SHEBANG = /^#!\s*\S*\/(?:env\s+)?(?:ba|da|z|k)?sh\b/;
+const firstLine = (path) => {
+  const fd = openSync(path, 'r');
+  try {
+    const buf = Buffer.alloc(128);
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8').split('\n')[0];
+  } finally {
+    closeSync(fd);
+  }
+};
+const isShellScript = (dir, file) => SHELL_NAME.test(file) || SHELL_SHEBANG.test(firstLine(join(dir, file)));
+
 /**
- * G2 shell checks on a plugin's install.sh and uninstall.sh: Volumio runs both as root with sh.
+ * G2 shell checks on every shell script that ships. Volumio runs install.sh and uninstall.sh as root with sh:
+ * they get every rule and ShellCheck. A script they or the plugin start can do as much, so it gets the security rules.
  * @param {string} dir
  * @param {string[]} [apt] the packages the manifest declares in system.apt
  */
 export function shellDir(dir, apt) {
-  return ['install.sh', 'uninstall.sh'].filter((file) => existsSync(join(dir, file))).flatMap((file) => {
+  const run = RUN_BY_VOLUMIO.filter((file) => existsSync(join(dir, file)));
+  const helpers = scannedFiles(dir).filter((file) => !run.includes(file) && isShellScript(dir, file));
+  return [...run, ...helpers].flatMap((file) => {
     const script = readFileSync(join(dir, file), 'utf8');
-    return [...shellFindings(script, file, apt), ...shellcheck(script, file)];
+    return [...shellFindings(script, file, apt), ...(run.includes(file) ? shellcheck(script, file) : [])];
   });
 }
