@@ -75,6 +75,21 @@ const listBinaries = (dir) =>
       return [{ file, sha256: createHash('sha256').update(readFileSync(path)).digest('hex'), ...(arch && { arch }) }];
     });
 
+/**
+ * Removes from the stage the plugin's own ELF files built for another architecture: each belongs to that
+ * architecture's zip. node_modules stays as built: G3 judges its native modules.
+ */
+const dropOtherArches = (stage, target) =>
+  files(stage)
+    .filter((file) => !file.split('/').includes('node_modules'))
+    .sort()
+    .flatMap((file) => {
+      const arch = elfArch(header(join(stage, file)));
+      if (!arch || arch === target) return [];
+      rmSync(join(stage, file));
+      return [{ file, arch }];
+    });
+
 // The npm package a file belongs to: the last node_modules/<name> or node_modules/@scope/<name> in its path.
 const owner = (file) => /^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1] ?? '';
 // node-gyp-build loads build/ before prebuilds/: a binary there must match even when a prebuild does.
@@ -183,6 +198,7 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
     rmSync(pkgFile, { force: true });
     writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
+  const dropped = dropOtherArches(stage, target);
   const gates = check(stage, { built: true, functions });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
@@ -208,6 +224,7 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
     source: { repository: meta.repository, commit: meta.commit, ref: meta.ref },
     build: { runId: meta.runId, runAttempt: meta.runAttempt, workflowRef: meta.workflowRef },
     binaries: listBinaries(stage),
+    dropped,
     gates: { errors: count('error'), warnings: count('warning'), findings },
   };
   writeFileSync(join(out, `${name}.provenance.json`), `${JSON.stringify(provenance, null, 2)}\n`);
