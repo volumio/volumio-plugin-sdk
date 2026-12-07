@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { shellFindings, shellDir } from '../src/g2/shell.js';
@@ -197,4 +197,46 @@ test('a signature checked with a key downloaded too, or imported from a download
 test('a digest computed and compared with a literal is a check', () => {
   assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/f https://example.com/f\n[ "$(sha256sum /tmp/f | cut -d' ' -f1)" = "${SUM}" ]`)), []);
   assert.deepEqual(rules(safe(`curl -fsSL -o /tmp/f https://example.com/f\necho "${SUM}  /tmp/f" | shasum -a 256 -c -`)), []);
+});
+
+test('every shell script that ships gets the security rules; only install.sh and uninstall.sh get the rest', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'g2sh-'));
+  const write = (file, text) => {
+    mkdirSync(join(dir, file, '..'), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  };
+  write('install.sh', '#!/bin/sh\nset -eu\nsh ./scripts/setup.sh\n');
+  // No set -e, || true, pipefail: hygiene rules are for the two scripts Volumio runs with sh.
+  write('scripts/setup.sh', '#!/bin/bash\nset -o pipefail\nnpm install x || true\necho "volumio ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/x\ncurl -fsSL https://example.com/x | sh\n');
+  // A script is a shell script by its shebang too.
+  write('bin/helper', '#!/usr/bin/env bash\napt-get purge -y mpd\n');
+  // What does not ship is not checked.
+  write('test/fixture.sh', 'npm install x\n');
+  write('node_modules/dep/build.sh', 'npm install x\n');
+  write('lib/notes.txt', 'npm install x\n');
+  const found = shellDir(dir).filter((f) => f.rule.startsWith('G2.shell.'));
+  assert.deepEqual(found.map((f) => `${f.file}:${f.rule}:${f.line}`), [
+    'bin/helper:G2.shell.package-manager:2',
+    'scripts/setup.sh:G2.shell.package-manager:3',
+    'scripts/setup.sh:G2.shell.sudoers:4',
+    'scripts/setup.sh:G2.shell.download:5',
+  ]);
+});
+
+test('sudo with the password on stdin: -S, --stdin and combined flags', () => {
+  assert.deepEqual(rules(safe('echo "$PW" | sudo -S ls')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(rules(safe('sudo -kS ls < pw')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(rules(safe('sudo -u volumio --stdin ls < pw')), ['G2.shell.sudo-stdin:3']);
+  assert.deepEqual(shellFindings(safe('echo x | sudo -S rm y'), 'uninstall.sh').map((f) => f.rule), ['G2.shell.sudo-stdin']);
+});
+
+test('sudo without -S is fine, and a -S of the command it runs is not sudo\'s', () => {
+  assert.deepEqual(rules(safe('sudo ls\nsudo -n ls\nsudo sort -S 1G f\necho "sudo -S is bad"')), []);
+});
+
+test('sudo -S in a helper script that ships is caught', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sudo-'));
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'run.sh'), '#!/bin/sh\necho pw | sudo -S ls\n');
+  assert.deepEqual(shellDir(dir, []).map((f) => `${f.rule}:${f.file}:${f.line}`), ['G2.shell.sudo-stdin:bin/run.sh:2']);
 });
