@@ -9,7 +9,7 @@ import { check, load } from '../src/check.js';
 import { deploy, followLog, pluginLog } from '../src/deploy.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
-import { SANDBOX_ARCHES, comparedByPath, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
+import { SANDBOX_ARCHES, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 import { toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
@@ -171,21 +171,22 @@ const commands = {
     await followLog(host, (text) => process.stdout.write(text), until);
     return 0;
   },
-  // G4: boots a Volumio release in Docker (scripts/sandbox-image.sh), installs and starts the package
-  // there, and compares what changed with the manifest.
+  // G4 and G5: boots a Volumio release in Docker (scripts/sandbox-image.sh), installs, starts, faults
+  // and uninstalls the package there. What it changed is listed, not judged.
   async sandbox(args) {
     const { values, positionals: [zip] } = parse(args, { json: { type: 'boolean' } });
     if (!zip) return usage();
     const arch = sandboxArchOf(zip);
     process.stderr.write(`Recording what Volumio itself does on ${arch}, with the hello example\n`);
     const baseline = await sandboxBaseline({ arch });
-    const byPath = comparedByPath(baseline);
-    if (byPath.length) process.stderr.write(`Compared by path only, Volumio writes them differently on each install:\n  ${byPath.join('\n  ')}\n`);
     process.stderr.write(`Installing and starting ${zip}\n`);
     const result = await sandbox(zip, { arch, baseline });
     // The author does not choose these: the archive of the day does.
     const upgraded = result.upgraded?.length ? `  info    packages upgraded by the install: ${result.upgraded.join(', ')}\n` : '';
-    process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + upgraded);
+    // Information for the author, not findings: what the install changed, what the uninstall left.
+    const listed = (title, list) => (list?.length ? `  info    ${title}:\n          ${list.join('\n          ')}\n` : '');
+    const info = upgraded + listed('the install changed', result.changed) + listed('the uninstall left', result.leftAfterUninstall);
+    process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + info);
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },
   // --sandbox: only the architectures that have a G4/G5 sandbox.

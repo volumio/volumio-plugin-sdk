@@ -119,25 +119,31 @@ It prints the findings, the zip and its sha256 on stdout (npm's output goes to s
 
 ## G4 and G5: sandbox
 
-G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, starts it, and compares what changed with what the manifest declares. G5 then cuts the network while the plugin runs, stops it, and starts it again with the network still cut. Last, the sandbox uninstalls the plugin. Every finding is an error, whatever file the manifest comes from: a plugin with only a `package.json` declares nothing, so it has to move to `volumio-plugin.json` and declare what it does.
+G4 boots a real Volumio release in a container, installs the plugin package through the backend as the web UI's upload does, and starts it. G5 then cuts the network while the plugin runs, stops it, and starts it again with the network still cut. Last, the sandbox uninstalls the plugin. The sandbox checks that the plugin works. Every finding is an error, whatever file the manifest comes from.
 
 | Rule | Checks |
 | --- | --- |
 | `G4.install` | `install.sh` exists and Volumio installs the package |
 | `G4.start` | The plugin starts within 35 seconds. A warning for a plugin that declares the `hardware` it needs, since the sandbox has none and G7 decides on real devices; an error for any other |
-| `G4.apt` | Every package installed is in `system.apt`, except the dependencies apt pulls in; no package that ships is removed |
-| `G4.service` | Every systemd unit the plugin adds, of any type, is in `system.services` |
-| `G4.write` | Every path the plugin adds or changes outside its own folders is in `system.writes`, by its full path for a file that ships. A folder that ships cannot be declared, and nothing that ships may be deleted. A drop-in or link on a unit that ships is a write. Account files, alternatives and `plugins.json` are judged by entry. While dpkg runs, a declared package may add users and groups in the system range, ids 100 to 999 |
-| `G4.network` | Every name looked up, and every address connected to, is in `network` |
-| `G4.uninstall` | Uninstalling removes the files and units the install added, and puts back what it changed. Packages stay: another plugin may need them. What the plugin added under `/data/INTERNAL`, the user's storage that Volumio shares on the network as Internal Storage, may stay: keep the user's backups, fonts and images there |
+| `G4.uninstall` | Volumio uninstalls the plugin |
 | `G5.stop` | The plugin stops within 10 seconds, with the network gone |
 | `G5.leftover` | No process the plugin started keeps running after it stopped |
 | `G5.offline` | With the network gone (new connections out dropped), the plugin still starts within 30 seconds |
 | `G5.crash` | Volumio's backend does not restart or die while the plugin starts, runs or loses the network |
 
-What Volumio itself does meanwhile is left out: the sandbox first runs the hello example through the same steps, twice, and subtracts what those runs changed, looked up and left running. A file the hello runs changed counts as Volumio's only when the plugin's run left the same content; a file the two hello runs wrote differently is Volumio's own volatile state. When the hello installs left it as the boot wrote it (a host key, a config written at boot), the plugin's run compares it with its content before the plugin's install; when an install writes it, it is compared by path only, and `volumio-plugin sandbox` lists those files on stderr. What a package's maintainer scripts write while dpkg runs is the package's: a dpkg hook lists it the moment each run of dpkg ends, so what `install.sh` writes after is the plugin's. An error stands only when a second run in a fresh sandbox shows it too, at the same path, or in the same folder for a name made at run time. The sandbox has no sound card, so faults during playback are left to the fleet. On GitHub's hosted runners outgoing ICMP is blocked, so a ping never answers: a plugin whose `onStart` waits for a ping fails `G4.start` there, and should not wait for the network at start anyway.
+The sandbox does not judge which changes are the plugin's. `network`, `system.apt`, `system.services` and `system.writes` stay in the manifest: they are declarations the reviewer reads and the store shows, and the sandbox does not verify them. At run time the plugin's code runs inside the backend, next to Volumio's own code, so a comparison could not tell the two apart without a growing list of exceptions.
 
-G4 and G5 measure honest plugins: the plugin is root in the sandbox and could hide what it does. G2 and review stand against the others. `network` is checked from the install to 15 seconds after the start: a host contacted later is reviewed, not proven.
+The result lists, as information for the author and not as findings:
+
+- `changed`: what the install and the start changed, as `docker diff` lines (`A /etc/x`, `C /etc/y`, `D /etc/z`), less what the boot had changed already and the paths every install changes (`/tmp`, `/var/log`, apt's and dpkg's state, tool caches)
+- `leftAfterUninstall`: what is still changed after the uninstall, the same way. A file put back as it ships still shows as changed
+- `upgraded`: the packages the install upgraded
+
+`volumio-plugin sandbox` prints them after the findings; `--json` returns them with the findings.
+
+What Volumio itself does meanwhile is left out of G5: the sandbox first runs the hello example through the same steps, twice, and subtracts the processes those runs left running and the backend restarts they had. An error stands only when a second run in a fresh sandbox shows it too. The sandbox has no sound card, so faults during playback are left to the fleet. On GitHub's hosted runners outgoing ICMP is blocked, so a ping never answers: a plugin whose `onStart` waits for a ping fails `G4.start` there, and should not wait for the network at start anyway.
+
+G4 and G5 measure honest plugins: the plugin is root in the sandbox and could behave well there only. G2 and review stand against the others.
 
 The sandbox is the root filesystem of the pinned V4 release (`VOLUMIO_VERSION`, the URL and its sha256 in `scripts/sandbox-image.sh`): the Raspberry Pi release for armhf, the x86 one for amd64, with the disk mounts taken out of `fstab` so systemd boots in a container. Volumio publishes it on GHCR, `ghcr.io/volumio/volumio-sandbox:<version>-<arch>`, and the CLI runs it pinned by digest: Docker pulls it on first use.
 
