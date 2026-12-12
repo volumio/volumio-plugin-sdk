@@ -30,6 +30,8 @@
   {"id":"moosbox","title":"Moosbox","plugin":"moosbox"},
   {"id":"music-your-brand","title":"Music Your Brand","plugin":"myb"},
   {"id":"mother-earth-radio","title":"Mother Earth Radio","plugin":"motherearthradio"},
+  {"id":"monster-radio","title":"Monster Radio (verified FLAC web radios)","plugin":"monster_radio"},
+  {"id":"monster-tube","title":"Monster Tube (YouTube and Internet Archive)","plugin":"monster_tube"},
   {"id":"pandora","title":"Pandora","plugin":"pandora"},
   {"id":"plex","title":"Plex","plugin":"plex"},
   {"id":"podcasts","title":"Podcasts","plugin":"podcast"},
