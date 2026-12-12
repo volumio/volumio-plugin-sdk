@@ -43,7 +43,11 @@ export function connect(host, { timeout = CONNECT_TIMEOUT_MS } = {}) {
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => fail(unreachable(host, `no answer within ${timeout / 1000}s`)), timeout);
+    // Once: close() on a connection that is failing reports an error again, which would call fail() again.
+    let failed = false;
     const fail = (error) => {
+      if (failed) return;
+      failed = true;
       clearTimeout(timer);
       ws.close();
       reject(error);
