@@ -89,5 +89,6 @@
   {"id":"scheduled-restart","title":"Scheduled restart","plugin":"scheduledrestart"},
   {"id":"triggerhappy-restart","title":"Triggerhappy restart","plugin":"unhappy_triggerhappy"},
   {"id":"cpu-unspike","title":"CPU unspike (Pi 4, 32-bit kernel)","plugin":"unspike"},
-  {"id":"stream-watchdog","title":"Stream watchdog","plugin":"volumio-stream-watchdog"}
+  {"id":"stream-watchdog","title":"Stream watchdog","plugin":"volumio-stream-watchdog"},
+  {"id":"rme-adi2-control","title":"Control RME ADI-2 device","plugin":"rme-adi2-controller"}
 ]
