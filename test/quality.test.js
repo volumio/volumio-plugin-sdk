@@ -109,10 +109,10 @@ test('a source object in a file that never adds one to Browse, such as a web UI 
   assert.deepEqual(rules(plugin({ 'ui/assets/index.js': code })), []);
 });
 
-test('reading the player name without following a rename is reported, following it is not', () => {
+test('reading the player name with no system.name callback is reported, a callback is not', () => {
   const reads = "module.exports = function (r) { return r.sharedVars.get('system.name'); };\n";
   const follows = "module.exports = function (r, f) { r.sharedVars.registerCallback('system.name', f); };\n";
-  assert.deepEqual(rules(plugin({ 'index.js': reads })), ['G2.js.system-name the plugin reads the player name but does not follow a rename']);
+  assert.deepEqual(rules(plugin({ 'index.js': reads })), ['G2.js.system-name the plugin reads the player name and registers no system.name callback']);
   assert.deepEqual(rules(plugin({ 'index.js': reads, 'lib/name.js': follows })), []);
   assert.deepEqual(rules(plugin({ 'index.js': "module.exports = (s) => s.getConf('playerName');\n" })).map((r) => r.split(' ')[0]), ['G2.js.system-name']);
 });

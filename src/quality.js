@@ -20,7 +20,7 @@ const ADDS_SOURCE = new Set(['volumioAddToBrowseSources', 'volumioUpdateToBrowse
 const FIXES = {
   'G1.browse-icon': "Give the Browse source albumart: '/albumart?sourceicon=<type>/<id>/<file>.png', a 512×512 PNG of the logo in white on a transparent background",
   'G1.name-setting': 'Remove the setting: the player name is the one set in System settings, and the plugin follows it',
-  'G2.js.system-name': "Register sharedVars.registerCallback('system.name', ...) and pass the new name on; restart the daemon if it reads the name only at start",
+  'G2.js.system-name': "If the plugin keeps the name (a daemon's arguments, a config file, a variable), register sharedVars.registerCallback('system.name', ...) and pass the new name on; a plugin that reads it at each use needs nothing",
 };
 
 const finding = (rule, message, file, line) => ({
@@ -180,7 +180,7 @@ export function qualityFindings(dir) {
   const [firstRead] = out.reads;
   return [
     ...out.sources.filter((source) => out.adders.has(source.file)).map((source) => iconFinding(dir, source)).filter(Boolean),
-    ...(firstRead && !out.follows ? [finding('G2.js.system-name', 'the plugin reads the player name but does not follow a rename', firstRead.file, firstRead.line)] : []),
+    ...(firstRead && !out.follows ? [finding('G2.js.system-name', 'the plugin reads the player name and registers no system.name callback', firstRead.file, firstRead.line)] : []),
     ...nameSettingFindings(dir),
   ];
 }
