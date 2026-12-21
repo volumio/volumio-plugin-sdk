@@ -81,13 +81,14 @@ export async function publish({ dirs, store, expectVersion, sleep, uuid, today }
   let plugin = await store.getPlugin(id);
   const listed = (plugin?.versions ?? []).filter((v) => v.channel !== 'pending').map((v) => v.version);
   const newest = listed.reduce((top, v) => (top === undefined || semver.gt(v, top) ? v : top), undefined);
-  if (newest && !listed.includes(version) && semver.gt(newest, version)) throw new Error(`${id} ${version} is older than ${newest} in the store`);
+  const skip = (reason) => ({ id, version, published: [], skipped: reason });
+  if (newest && !listed.includes(version) && semver.gt(newest, version)) return skip(`${id} ${version} is older than ${newest} in the store`);
   const listedVersion = plugin?.versions?.find((v) => v.version === version);
   const isPending = listedVersion?.channel === 'pending';
   const isSubmitted = isPending || plugin?.submission?.version === version;
-  if (listedVersion && !isPending && listedVersion.channel !== 'beta') throw new Error(`${id} ${version} is on the ${listedVersion.channel} channel in the store`);
+  if (listedVersion && !isPending && listedVersion.channel !== 'beta') return skip(`${id} ${version} is on the ${listedVersion.channel} channel in the store`);
   const missing = isSubmitted ? arches.map((a) => a.arch) : missingArches(plugin, version, arches.map((a) => a.arch));
-  if (!missing.length) throw new Error(`${id} ${version} is already in the store`);
+  if (!missing.length) return skip(`${id} ${version} is already in the store`);
   for (const arch of missing) {
     const { zip, provenance } = arches.find((a) => a.arch === arch);
     const fileName = `${uuid()}.zip`;

@@ -223,6 +223,10 @@ const commands = {
       process.stdout.write(`Superseded: built ${e.superseded.built}, expected ${e.superseded.expected}. Nothing published.\n`);
       return 0;
     }
+    if (result.skipped) {
+      process.stdout.write(`Not published: ${result.skipped}.\n`);
+      return 0;
+    }
     process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
     if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);
     return 0;
