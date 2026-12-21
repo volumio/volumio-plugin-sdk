@@ -5,7 +5,7 @@ The Volumio plugin manifest (`volumio-plugin.json`), its JSON Schema, and the `v
 ## A new plugin
 
 ```bash
-npx --package=@volumio/plugin-sdk volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text>
+npx --package=@volumio/plugin-sdk volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> --author <name>
 ```
 
 `init` writes a plugin that runs on today's Volumio and passes every check: `volumio-plugin.json`, `index.js` (the lifecycle methods Volumio calls, each returning a kew promise), a settings page (`UIConfig.json`, `config.json`, `i18n/`), `install.sh`, tests against a fake Volumio (`npm test`), README and LICENSE (MIT). A `music_service` plugin also gets Browse, play and search: `catalog.json` holds placeholder tracks for the developer to replace with their service, `explodeUri` hands each stream URL to MPD, which then handles pause, stop and seek. Its settings page sets the name shown in Browse, and it declares the `browse-source` and `playback` permissions. `--template <name>` picks another template than the one the type gives: `generic`, `music_service`, or `service`, for a plugin of any type whose long-running program is a systemd unit. `service` ships the unit and the script it runs, which `install.sh` copies into systemd and `uninstall.sh` removes; the plugin starts and stops the unit with `sudo -n systemctl` and restarts it when its settings are saved, and the program reads the setting from a file the plugin writes. Then `init` runs `npm install`, which writes the `package-lock.json` the build needs (`--skip-install` to leave it out).
@@ -33,7 +33,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | --- | --- |
 | `G1.schema` | The manifest against `schema/manifest.schema.json` |
 | `G1.engines` | `engines.volumio` is a semver range |
-| `G1.author` | `package.json` has an `author`, which the store shows. A warning |
+| `G1.author` | `package.json` has an `author`, which the store shows, and not the `The <title> authors` that `init` writes without `--author`. A warning |
 | `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version. A warning |
 | `G1.file.readme` | A README exists |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder |

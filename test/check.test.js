@@ -174,3 +174,11 @@ test('a plugin with no author or no changelog gets a warning for each: the store
   const blank = plugin({ ...required, 'volumio-plugin.json': { ...baseManifest, changelog: ' ' }, 'package.json': { main: 'index.js', author: { name: 'Ann' } } });
   assert.deepEqual(rules(check(blank)), ['warning G1.changelog']);
 });
+
+test('the author init writes without --author is reported: the store would show it as the author', () => {
+  const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js', author: 'The Radio Paradise authors' } });
+  assert.deepEqual(check(dir).findings.map((f) => `${f.severity} ${f.rule} ${f.message}`),
+    ['warning G1.author package.json author is "The Radio Paradise authors", the text init writes without --author: the store shows it']);
+  const named = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js', author: 'The Paradise team' } });
+  assert.deepEqual(rules(check(named)), []);
+});

@@ -11,7 +11,7 @@ import { packagePlugin } from '../src/package.js';
 import { toPackageJson } from '../src/packageJson.js';
 
 const FUNCTION = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8'))[0].id;
-const options = { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My "best" radio', description: 'Plays my radio' };
+const options = { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My "best" radio', description: 'Plays my radio', author: 'Ann Example' };
 const tmp = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'init-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -256,13 +256,19 @@ test("a new plugin takes only v-conf from Volumio, by its literal path, and ship
 
 test('init writes the author into package.json and a changelog into the manifest', (t) => {
   const dir = tmp(t);
-  initPlugin(dir, { ...options, author: 'Ann Example' });
+  initPlugin(dir, options);
   assert.equal(json(dir, 'package.json').author, 'Ann Example');
   assert.equal(json(dir, 'volumio-plugin.json').changelog, 'First release');
   const other = tmp(t);
-  initPlugin(other, { ...options, template: 'music_service', type: 'music_service' });
+  initPlugin(other, { ...options, author: undefined, template: 'music_service', type: 'music_service' });
   assert.equal(json(other, 'package.json').author, `The ${options.title} authors`);
   assert.equal(json(other, 'volumio-plugin.json').changelog, 'First release');
+});
+
+test('a new plugin made without --author gets the G1.author warning on its first check', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, { ...options, author: undefined });
+  assert.deepEqual(check(dir).findings.map((f) => `${f.severity} ${f.rule}`), ['warning G1.author']);
 });
 
 for (const type of ['music_service', 'system_controller']) {
