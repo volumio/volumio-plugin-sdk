@@ -34,7 +34,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.schema` | The manifest against `schema/manifest.schema.json` |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.author` | `package.json` has an `author`, which the store shows, and not the `The <title> authors` that `init` writes without `--author`. A warning |
-| `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version. A warning |
+| `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version, and not the `First release` that `init` writes once the version is past `0.1.0`. A warning |
 | `G1.file.readme` | A README exists |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder |
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |

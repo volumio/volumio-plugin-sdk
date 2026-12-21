@@ -16,7 +16,7 @@ const baseManifest = {
   arch: ['armhf', 'amd64'],
   permissions: ['playback'],
   license: 'MIT',
-  changelog: 'First release',
+  changelog: 'Adds the night stream',
 };
 
 const legacyPackage = {
@@ -173,6 +173,17 @@ test('a plugin with no author or no changelog gets a warning for each: the store
   assert.deepEqual(rules(check(dir)), ['warning G1.author', 'warning G1.changelog']);
   const blank = plugin({ ...required, 'volumio-plugin.json': { ...baseManifest, changelog: ' ' }, 'package.json': { main: 'index.js', author: { name: 'Ann' } } });
   assert.deepEqual(rules(check(blank)), ['warning G1.changelog']);
+});
+
+test("the changelog init writes is reported once the version moves on: the store would show it for the new version", () => {
+  const pkg = { main: 'index.js', author: 'Ann' };
+  const first = plugin({ ...required, 'volumio-plugin.json': { ...baseManifest, version: '0.1.0', changelog: 'First release' }, 'package.json': pkg });
+  assert.deepEqual(rules(check(first)), []);
+  const later = plugin({ ...required, 'volumio-plugin.json': { ...baseManifest, version: '0.2.0', changelog: 'First release' }, 'package.json': pkg });
+  assert.deepEqual(check(later).findings.map((f) => `${f.severity} ${f.rule} ${f.message}`),
+    ['warning G1.changelog the changelog is "First release", the text init writes for 0.1.0, at version 0.2.0: the store shows it for this version']);
+  const legacy = plugin({ ...required, 'package.json': legacyPackage });
+  assert.ok(!rules(check(legacy)).includes('warning G1.changelog'));
 });
 
 test('the author init writes without --author is reported: the store would show it as the author', () => {

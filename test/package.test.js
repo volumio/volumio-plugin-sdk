@@ -36,7 +36,7 @@ const manifest = {
   arch: ['armhf', 'amd64'],
   permissions: [],
   license: 'MIT',
-  changelog: 'First release',
+  changelog: 'Adds a setting',
 };
 const plugin = (extra = {}) => tree({
   'volumio-plugin.json': manifest,
