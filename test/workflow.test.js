@@ -9,7 +9,7 @@ test('the reusable workflow builds with the SDK of its own commit, which no call
   const workflow = read('.github/workflows/build.yml');
   assert.doesNotMatch(workflow, /sdk-ref/);
   const refs = [...workflow.matchAll(/repository: volumio\/volumio-plugin-sdk\n(?:\s+#.*\n)*\s+ref: (.+)/g)].map((m) => m[1]);
-  assert.equal(refs.length, 7);
+  assert.equal(refs.length, 10);
   assert.ok(refs.every((ref) => ref.startsWith('${{ job.workflow_sha ||')), refs.join(', '));
 });
 
@@ -86,25 +86,29 @@ test('the armhf sandbox attempts check the host before the sandbox runs', () => 
   assert.doesNotMatch(action.slice(0, action.indexOf('run: node sdk/bin/volumio-plugin.js sandbox')), /--install/, 'the check never registers QEMU');
 });
 
-test('armhf has a chain of two retry attempts after the sandbox job, and amd64 has none', () => {
-  const retry1 = job('sandbox-armhf-retry-1');
-  const retry2 = job('sandbox-armhf-retry-2');
-  assert.ok(retry1 && retry2, 'both retry jobs exist');
-  assert.equal(job('sandbox-armhf-retry-3'), undefined, 'three attempts in all');
-  assert.match(retry1, /needs\.sandbox\.outputs\.retry_armhf == 'true'/);
-  assert.match(retry2, /needs\.sandbox-armhf-retry-1\.outputs\.retry_armhf == 'true'/);
-  for (const attempt of [retry1, retry2]) {
+const RETRIES = [1, 2, 3, 4, 5].map((n) => `sandbox-armhf-retry-${n}`);
+const ATTEMPTS = ['sandbox', ...RETRIES];
+
+test('armhf has a chain of five retry attempts after the sandbox job, and amd64 has none', () => {
+  const retries = RETRIES.map(job);
+  assert.ok(retries.every(Boolean), 'every retry job exists');
+  assert.equal(job('sandbox-armhf-retry-6'), undefined, 'six attempts in all');
+  retries.forEach((attempt, i) => {
+    assert.ok(attempt.includes(`needs.${ATTEMPTS[i]}.outputs.retry_armhf == 'true'`), RETRIES[i]);
     assert.match(attempt, /runs-on: ubuntu-24\.04-arm\n/, 'on the ARM runner');
     assert.doesNotMatch(attempt, /amd64|matrix/, 'armhf only');
     assert.match(attempt, /arch: armhf/);
-  }
-  assert.match(retry2, /final: true/, 'the last attempt fails on a host without 32-bit ARM');
-  assert.doesNotMatch(retry1, /final: true/);
+    assert.match(attempt, /attempts: 6\n/);
+  });
+  assert.match(retries.at(-1), /final: true/, 'the last attempt fails on a host without 32-bit ARM');
+  for (const attempt of retries.slice(0, -1)) assert.doesNotMatch(attempt, /final: true/);
+  assert.match(retries.at(-1), /cpus-seen: \$\{\{ needs\.sandbox\.outputs\.cpu_armhf \}\}(, \$\{\{ needs\.sandbox-armhf-retry-[1-4]\.outputs\.cpu_armhf \}\}){4}\n/);
   assert.match(job('sandbox'), /retry_armhf: \$\{\{ steps\.attempt\.outputs\.retry \}\}/);
+  assert.match(job('sandbox'), /attempts: 6\n/);
 });
 
 test('every sandbox attempt has no permissions, so no token and no id-token', () => {
-  for (const name of ['sandbox', 'sandbox-armhf-retry-1', 'sandbox-armhf-retry-2']) assert.match(job(name), /^    permissions: \{\}$/m, name);
+  for (const name of ATTEMPTS) assert.match(job(name), /^    permissions: \{\}$/m, name);
 });
 
 test('only the last attempt fails on a host without 32-bit ARM, and the artifact is uploaded once per attempt that runs', () => {
@@ -117,8 +121,8 @@ test('only the last attempt fails on a host without 32-bit ARM, and the artifact
 
 test('gates waits for every sandbox attempt and fails when one failed', () => {
   const gates = job('gates');
-  assert.match(gates, /needs: \[plan, sums, sandbox, sandbox-armhf-retry-1, sandbox-armhf-retry-2\]/);
-  for (const name of ['sandbox', 'sandbox-armhf-retry-1', 'sandbox-armhf-retry-2']) assert.ok(gates.includes(`needs.${name}.result != 'failure'`), name);
+  assert.ok(gates.includes(`needs: [plan, sums, ${ATTEMPTS.join(', ')}]`));
+  for (const name of ATTEMPTS) assert.ok(gates.includes(`needs.${name}.result != 'failure'`), name);
   assert.ok(gates.includes('-sandbox\n'), 'the armhf sandbox artifact is still downloaded, so a missing one fails the job');
 });
 
