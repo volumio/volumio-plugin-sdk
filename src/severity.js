@@ -9,6 +9,7 @@ const WARNING = new Set([
   'G2.licence.copyleft',
   'G2.licence.unknown',
   'G2.licence.no-field',
+  'G2.js.system-name',
 ]);
 
 // Rules the published plugins break today: warnings for every plugin until Volumio opens the gate.
@@ -21,7 +22,6 @@ const GRACE = new Set([
   'G1.main',
   'G1.browse-icon',
   'G1.name-setting',
-  'G2.js.system-name',
   'G2.js.shell',
   'G2.js.sync-exec',
   'G2.js.console-log',

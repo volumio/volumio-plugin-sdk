@@ -8,6 +8,8 @@ import { severityFor } from './severity.js';
 import { qualityFindings } from './quality.js';
 
 const DYNAMIC = JSON.parse(readFileSync(new URL('../registry/dynamic-binaries.json', import.meta.url), 'utf8'));
+const INIT_AUTHOR = /^The .+ authors$/;
+const TEMPLATE = JSON.parse(readFileSync(new URL('../templates/generic/volumio-plugin.json', import.meta.url), 'utf8'));
 
 /** @typedef {{ rule: string, severity: 'error' | 'warning', message: string, fix?: string, path?: string }} Finding */
 
@@ -62,12 +64,17 @@ const schemaFindings = (manifest, todo) =>
     .filter((e) => !(e.path === '/id' && PUBLISHED_IDS.has(manifest.id)))
     .map((e) => finding('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
 
-const ruleFindings = ({ manifest, pkg }) => {
+const ruleFindings = ({ source, manifest, pkg }) => {
   const findings = [];
   const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
   if (!author?.trim()) findings.push(finding('G1.author', 'package.json has no author: the store shows none', 'Add "author": "<your name>" to package.json'));
+  else if (INIT_AUTHOR.test(author)) {
+    findings.push(finding('G1.author', `package.json author is "${author}", the text init writes without --author: the store shows it`, 'Put your name in "author" in package.json'));
+  }
   if (typeof manifest.changelog !== 'string' || !manifest.changelog.trim()) {
     findings.push(finding('G1.changelog', 'the plugin has no changelog: the store shows none for this version', 'Write what changed in this version in "changelog" in volumio-plugin.json (volumio_info.changelog in a plugin with only package.json)'));
+  } else if (source === 'manifest' && manifest.changelog === TEMPLATE.changelog && manifest.version !== TEMPLATE.version) {
+    findings.push(finding('G1.changelog', `the changelog is "${TEMPLATE.changelog}", the text init writes for ${TEMPLATE.version}, at version ${manifest.version}: the store shows it for this version`, 'Write what changed in this version in "changelog" in volumio-plugin.json'));
   }
   const range = manifest.engines?.volumio;
   if (typeof range === 'string' && semver.validRange(range) === null) {

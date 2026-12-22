@@ -5,7 +5,7 @@ The Volumio plugin manifest (`volumio-plugin.json`), its JSON Schema, and the `v
 ## A new plugin
 
 ```bash
-npx --package=@volumio/plugin-sdk volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text>
+npx --package=@volumio/plugin-sdk volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> --author <name>
 ```
 
 `init` writes a plugin that runs on today's Volumio and passes every check: `volumio-plugin.json`, `index.js` (the lifecycle methods Volumio calls, each returning a kew promise), a settings page (`UIConfig.json`, `config.json`, `i18n/`), `install.sh`, tests against a fake Volumio (`npm test`), README and LICENSE (MIT). A `music_service` plugin also gets Browse, play and search: `catalog.json` holds placeholder tracks for the developer to replace with their service, `explodeUri` hands each stream URL to MPD, which then handles pause, stop and seek. Its settings page sets the name shown in Browse, and it declares the `browse-source` and `playback` permissions. `--template <name>` picks another template than the one the type gives: `generic`, `music_service`, or `service`, for a plugin of any type whose long-running program is a systemd unit. `service` ships the unit and the script it runs, which `install.sh` copies into systemd and `uninstall.sh` removes; the plugin starts and stops the unit with `sudo -n systemctl` and restarts it when its settings are saved, and the program reads the setting from a file the plugin writes. Then `init` runs `npm install`, which writes the `package-lock.json` the build needs (`--skip-install` to leave it out).
@@ -33,8 +33,8 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | --- | --- |
 | `G1.schema` | The manifest against `schema/manifest.schema.json` |
 | `G1.engines` | `engines.volumio` is a semver range |
-| `G1.author` | `package.json` has an `author`, which the store shows. A warning |
-| `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version. A warning |
+| `G1.author` | `package.json` has an `author`, which the store shows, and not the `The <title> authors` that `init` writes without `--author`. A warning |
+| `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version, and not the `First release` that `init` writes once the version is past `0.1.0`. A warning |
 | `G1.file.readme` | A README exists |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder |
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |
@@ -78,7 +78,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin submit [plugin-dir]
 | `G2.js.shell` | No `exec`, taken the same way, and no `shell: true`: commands only as an argument list |
 | `G2.js.dynamic-import` | No `import()` of `child_process`: the gate could not see which function runs. The module is followed through `require` (a string or a template literal with nothing in it), copies of its name, and the property of an object it is kept on (`this.cp`) |
 | `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in an executable the backend does not load: a file with a shebang that is not `main` and that `main` does not require, directly or not |
-| `G2.js.system-name` | A plugin that reads the player name (`sharedVars.get('system.name')`, `playerName`) also follows a rename with `sharedVars.registerCallback('system.name', ...)` |
+| `G2.js.system-name` | A plugin that reads the player name (`sharedVars.get('system.name')`, `playerName`) registers `sharedVars.registerCallback('system.name', ...)`. A warning: a plugin that reads the name at each use follows a rename without one |
 | `G2.js.volumio-require` | No `require`, `import` or `import()` of a path under `/volumio/` (a string or a template literal the gate can read), except exactly `/volumio/node_modules/v-conf` |
 | `G2.js.async-method` | No `async` method that Volumio calls (lifecycle, `getUIConfig`, `getConf`, `setConf`, music service methods) on the controller `main` exports: it must return a kew promise. The controller is found through `module.exports = X`, `exports.default = X` or `export default`, one require away at most (`index.js` requiring `./dist/...`); a controller the gate cannot resolve gives no finding |
 | `G2.js.command-router-override` | No replacing `commandRouter` methods |
