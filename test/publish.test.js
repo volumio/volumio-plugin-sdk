@@ -128,9 +128,11 @@ test('publish only sends the arches the store lacks', async () => {
   assert.equal(store.calls.filter((c) => c.startsWith('upload')).length, 1);
 });
 
-test('publish refuses a version the store has for every arch', async () => {
+test('publish publishes nothing for a version the store has for every arch, and says so', async () => {
   const store = fakeStore([stored([['1.0.0', ['armhf']]])]);
-  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), /my_radio 1\.0\.0 is already in the store/);
+  const result = await publish({ dirs: [gated()], ...deps(store) });
+  assert.deepEqual(result, { id: 'my_radio', version: '1.0.0', published: [], skipped: 'my_radio 1.0.0 is already in the store' });
+  assert.deepEqual(store.calls, ['get']);
 });
 
 test('publish refuses a superseded build', async () => {
@@ -156,9 +158,11 @@ test('publish without the store variables is a usage error', () => {
   assert.match(run.stderr, /VOLUMIO_STORE_EMAIL/);
 });
 
-test('publish refuses a version older than the newest the store returns, before any upload', async () => {
+test('publish publishes nothing for a version older than the newest the store returns, before any upload', async () => {
   const store = fakeStore([stored([['1.2.0', ['armhf']], ['1.0.0', ['armhf']]])]);
-  await assert.rejects(publish({ dirs: [gated({ version: '1.1.0' })], ...deps(store) }), /my_radio 1\.1\.0 is older than 1\.2\.0 in the store/);
+  const result = await publish({ dirs: [gated({ version: '1.1.0' })], ...deps(store) });
+  assert.equal(result.skipped, 'my_radio 1.1.0 is older than 1.2.0 in the store');
+  assert.deepEqual(result.published, []);
   assert.deepEqual(store.calls, ['get']);
 });
 
@@ -183,10 +187,10 @@ test('a superseded build through the CLI is not a failure: it says so on stdout,
   assert.equal(superseded.stderr, '');
 });
 
-test('publish refuses a version the store has on another channel, before any upload', async () => {
+test('publish publishes nothing for a version the store has on another channel, before any upload', async () => {
   const plugin = { ...stored([['1.0.0', ['armhf']]]), versions: [{ version: '1.0.0', channel: 'stable', variants: [] }] };
   const store = fakeStore([plugin]);
-  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), { message: 'my_radio 1.0.0 is on the stable channel in the store' });
+  assert.equal((await publish({ dirs: [gated()], ...deps(store) })).skipped, 'my_radio 1.0.0 is on the stable channel in the store');
   assert.deepEqual(store.calls, ['get']);
 });
 
@@ -242,9 +246,9 @@ test('publish does not count a pending version as the newest', async () => {
   assert.deepEqual((await publish({ dirs: [gated({ version: '1.1.0' })], ...deps(store) })).published, ['armhf']);
 });
 
-test('publish still refuses a stable version that a submission names, before any upload', async () => {
+test('publish publishes nothing for a stable version that a submission names, before any upload', async () => {
   const store = fakeStore([submitted(stored([['1.0.0', ['armhf']]]), '1.0.0', 'stable')]);
-  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), { message: 'my_radio 1.0.0 is on the stable channel in the store' });
+  assert.equal((await publish({ dirs: [gated()], ...deps(store) })).skipped, 'my_radio 1.0.0 is on the stable channel in the store');
   assert.deepEqual(store.calls, ['get']);
 });
 
